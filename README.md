@@ -12,9 +12,9 @@
 
 ## Français
 
-**Shelter Finder** est une intégration Home Assistant qui localise les abris proches de chaque membre du foyer et les guide vers le plus sûr en cas d'urgence (tempête, séisme, attaque, inondation, risque nucléaire/chimique, conflit armé).
+**Shelter Finder** est une intégration Home Assistant qui localise les abris proches de chaque membre du foyer et les guide vers le mieux adapté en cas d'urgence (tempête, séisme, attaque, inondation, risque nucléaire/chimique, conflit armé).
 
-L'intégration combine la cartographie ouverte (OpenStreetMap via Overpass), un routage piéton réel (OSRM) et la vigilance officielle de Météo-France pour fournir, pour chaque personne, un capteur « meilleur abri » à jour en temps réel, avec distance et temps de marche.
+L'intégration combine la cartographie ouverte (OpenStreetMap via Overpass), un routage piéton réel (OSRM) et la vigilance officielle de Météo-France pour fournir, pour chaque personne, un capteur « lieu recommandé » à jour en temps réel, avec distance et temps de trajet.
 
 Elle peut être déclenchée manuellement, via webhook externe, ou automatiquement par la vigilance Météo-France (clé d'API gratuite nécessaire).
 
@@ -26,9 +26,9 @@ Elle peut être déclenchée manuellement, via webhook externe, ou automatiqueme
 
 ## English
 
-**Shelter Finder** is a Home Assistant custom integration that locates nearby shelters for every household member and guides them to the safest one during emergencies (storm, earthquake, attack, flood, nuclear/chemical, armed conflict).
+**Shelter Finder** is a Home Assistant custom integration that locates nearby shelters for every household member and guides them to the best suited one during emergencies (storm, earthquake, attack, flood, nuclear/chemical, armed conflict).
 
-It combines open mapping (OpenStreetMap via Overpass), real pedestrian routing (OSRM), and the official Météo-France weather warnings to provide a per-person "best shelter" sensor kept live with distance and walking time.
+It combines open mapping (OpenStreetMap via Overpass), real pedestrian routing (OSRM), and the official Météo-France weather warnings to provide a per-person "recommended place" sensor kept live with distance and travel time.
 
 Alerts can be fired manually, via an external webhook, or automatically by the Météo-France warnings (free API key required).
 
@@ -41,6 +41,14 @@ Alerts can be fired manually, via an external webhook, or automatically by the M
 ---
 
 ## Version highlights
+
+### v0.7.0
+
+- **Des lieux adaptés au danger** : sans alerte, la carte montre les lieux les plus polyvalents pour les dangers cochés ; pendant une alerte, les mieux adaptés à la menace. Il se peut qu'aucun lieu ne soit proposé : la notification le dit alors.
+- **Recommandé ne veut plus dire le plus proche** : `sensor.{person}_shelter_nearest`, la distance et le temps de trajet décrivent le lieu recommandé.
+- **Lieux triés plus sévèrement** : fini les gares en surface, les abribus et les bunkers historiques ou en ruine ; les parkings souterrains arrivent ([détails](#lieux-recherchés)).
+- **Carte plus lisible** : un pictogramme par type, et une ligne qui dit pour quoi les lieux sont choisis.
+- _Places suited to the danger: the most versatile ones without an alert, those suited to the threat during one. The "nearest" sensors now describe the recommended place._
 
 ### v0.6.9
 
@@ -137,7 +145,7 @@ Redémarrer HA, puis ajouter l'intégration via Paramètres.
 ### Install initial (2 étapes)
 
 1. **Personnes & Rayon** — sélectionner les entités `person.*` à suivre, fixer la distance de recherche (km)
-2. **Menaces** — cocher les types de menaces à activer, choisir le mode de transport par défaut
+2. **Menaces** — cocher les types de menaces à activer (modifiable ensuite dans les options), choisir le mode de transport par défaut
 
 ### Options
 
@@ -147,7 +155,7 @@ Redémarrer HA, puis ajouter l'intégration via Paramètres.
 |---|---|
 | **Alertes automatiques** | Alertes Météo-France, clé, vigilance orange ou rouge, fin automatique de l'alerte |
 | **Téléphones et enceintes** | Temps entre deux relances et nombre maximum (0 = aucune), annonces vocales, enceintes, volume |
-| **Recherche d'abris** | Distance (en km), recherche élargie, trajet réel, à pied ou en voiture |
+| **Recherche d'abris** | Dangers à prendre en compte (au moins un), distance (en km), recherche élargie, trajet réel, à pied ou en voiture |
 | **Réglages avancés** | Département, fréquence de vérification (30 à 300 s), conservation de la liste des abris, moteur vocal, serveur d'itinéraires, serveur Overpass, étiquettes OpenStreetMap. Les valeurs par défaut conviennent à presque tous les foyers. |
 
 Les changements d'options s'appliquent aussitôt, sans redémarrage. Seule exception : la distance de recherche et les étiquettes OpenStreetMap comptent à partir de la prochaine mise à jour de la liste des abris (toutes les 24 heures par défaut, ou tout de suite avec le service `shelter_finder.refresh_shelters`).
@@ -203,7 +211,7 @@ Le département est trouvé d'après la position de `zone.home`, **envoyée à [
 
 _English version [below](#alert-notifications)._
 
-Toute alerte (service, bouton, webhook ou Météo-France) est envoyée à **toutes les personnes suivies**. Sans position ou sans abri connu, la notification le dit et renvoie aux consignes des autorités.
+Toute alerte (service, bouton, webhook ou Météo-France) est envoyée à **toutes les personnes suivies**. Sans position ou sans lieu adapté connu, la notification le dit et renvoie aux consignes des autorités.
 
 - **« Je suis à l'abri »** : ce bouton de la notification confirme la personne (attribut `persons_safe` de `binary_sensor.alert`) et arrête ses relances. Seule la notification de l'alerte en cours est valable.
 - **Relances** : les autres sont relancés toutes les 5 minutes, 3 fois au plus après le premier envoi (réglable, 0 = aucune relance), avec l'abri recalculé selon leur position du moment.
@@ -228,7 +236,7 @@ L'alerte en cours n'est pas conservée si Home Assistant redémarre ou si les op
 
 ## Alert notifications
 
-Every alert (service, button, webhook or Météo-France) is sent to **everyone tracked**. Without a position or a known shelter, the notification says so and refers to the instructions of the authorities.
+Every alert (service, button, webhook or Météo-France) is sent to **everyone tracked**. Without a position or a known suited place, the notification says so and refers to the instructions of the authorities.
 
 - **"Je suis à l'abri" (I'm safe):** this button confirms the person (`persons_safe` attribute of `binary_sensor.alert`) and stops their reminders. Only the notification of the current alert counts.
 - **Reminders:** the others are reminded every 5 minutes, at most 3 times after the first notification (configurable, 0 = none), with the shelter recomputed from their current position.
@@ -256,9 +264,9 @@ L'intégration regroupe toutes ses entités. Ouvre la carte de l'intégration po
 
 | Entité | Description | Exemple d'usage |
 |---|---|---|
-| `sensor.{person}_shelter_nearest` | Nom du meilleur abri pour cette personne | Afficher dans un card Markdown |
-| `sensor.{person}_shelter_distance` | Distance (m) vers l'abri recommandé | Automation : "si distance > 5000m, notifier" |
-| `sensor.{person}_shelter_eta` | Temps de trajet estimé (min) | Affichage sur dashboard |
+| `sensor.{person}_shelter_nearest` | Nom du lieu recommandé pour cette personne (pas forcément le plus proche) | Afficher dans un card Markdown |
+| `sensor.{person}_shelter_distance` | Distance (m) vers le lieu recommandé | Automation : "si distance > 5000m, notifier" |
+| `sensor.{person}_shelter_eta` | Temps de trajet estimé (min) vers le lieu recommandé | Affichage sur dashboard |
 | `binary_sensor.alert` | `on` si une alerte est active | Trigger pour automations d'urgence |
 | `binary_sensor.alert_source_problem` | `on` si les alertes automatiques ne peuvent pas être reçues (v0.6.6) | Être prévenu d'une panne |
 | `sensor.alert_type` | Type de menace courante (storm, flood...) | Adapter les notifications au type |
@@ -269,10 +277,12 @@ L'intégration regroupe toutes ses entités. Ouvre la carte de l'intégration po
 ### Attributs utiles
 
 Le sensor `sensor.{person}_shelter_nearest` expose en attributs :
-- `latitude`, `longitude` — coordonnées de l'abri (pour lien navigation)
-- `shelter_type` — `subway`, `bunker`, `civic`, `school`...
+- `latitude`, `longitude` — coordonnées du lieu (pour lien navigation)
+- `shelter_type` — `subway`, `bunker`, `civic`, `school`, `underground_parking`...
+- `source` — `"manual"` pour un lieu ajouté à la main
+- `score` — note du type moins minutes de trajet / 5 : 10 au plus, parfois négative (nouvelle échelle en v0.7.0)
 - `distance_m` — distance réelle (OSRM si activé), sinon à vol d'oiseau. Les deux ne sont jamais comparées entre elles : si le serveur ne répond pas, tout est calculé à vol d'oiseau
-- `eta_minutes` — temps de marche estimé
+- `eta_minutes` — temps de trajet estimé
 - `route_source` — `"osrm"` ou `"haversine"` (v0.6)
 
 Le `binary_sensor.alert` expose :
@@ -282,6 +292,8 @@ Le `binary_sensor.alert` expose :
 - `drill` — `true` si mode exercice (v0.6)
 - `persons_total` — liste des personnes suivies (v0.6.7)
 - `persons_safe` — liste des personnes ayant confirmé être en sécurité
+- `rated_for` — menaces pour lesquelles les lieux sont notés : celle de l'alerte en cours, sinon les dangers cochés (v0.7.0)
+- `shelters` — la liste des lieux, avec pour chacun `name`, `lat`, `lon`, `type`, `source`, `rating` (note de 0 à 10 pour `rated_for`) et `good_for` (dangers cochés pour lesquels la note est d'au moins 5). Elle n'est plus gardée dans l'historique (v0.7.0)
 - `shelter_count` — nombre d'abris connus, vide tant qu'aucune liste n'a pu être téléchargée (v0.6.8)
 - `shelter_list` — état de la liste des abris (v0.6.8) : `searching` (premier téléchargement en cours), `missing` (échec, aucune liste), `outdated` (ancienne liste, en attente de mise à jour), `up_to_date`
 
@@ -307,10 +319,22 @@ entities:
   - person.bob
 default_zoom: 13
 height: 400px
-show_radius: true
 ```
 
-Affiche : marqueurs personnes (cercles colorés), marqueurs abris (icônes par type), **abri recommandé** avec étoile et halo pulsant, lignes de route pointillées, popups cliquables, **bannière d'alerte rouge** (ou jaune "EXERCICE" en mode drill v0.6).
+Affiche : marqueurs personnes (cercles colorés), marqueurs des lieux, lignes pointillées vers le lieu recommandé, popups cliquables, **bannière d'alerte rouge** (ou jaune "EXERCICE" en mode drill v0.6).
+
+### Légende
+
+| Sur la carte | Sens |
+|---|---|
+| Étoile et halo pulsant | Lieu recommandé pour une personne |
+| Carré avec pictogramme (métro, bouclier, mairie, école, parking...) | Lieu bien adapté : note de 5 ou plus |
+| Petit rond pâle | Lieu moyen : note de 3 à moins de 5. Aussi les lieux inadaptés hors alerte, et les lieux ajoutés à la main inadaptés pendant une alerte |
+| Rien | Lieu inadapté (note de moins de 3) pendant une alerte |
+
+Au-dessus de la carte, une ligne dit pour quoi les lieux sont choisis : « Abris polyvalents », « Lieux adaptés : séisme », ou « Aucun lieu adapté connu : suivez les consignes des autorités ».
+
+Un clic sur un lieu donne son type, la distance pour chaque personne et les dangers pour lesquels il est adapté. Le temps « à pied » n'est indiqué que jusqu'à 10 km ; pour le lieu recommandé, c'est le temps de trajet des capteurs.
 
 La ressource JS est enregistrée automatiquement — pas de YAML à éditer.
 
@@ -366,34 +390,58 @@ L'ID webhook s'affiche dans les Options de l'intégration.
 
 ---
 
+## Lieux recherchés
+
+| Type | Ce qui est gardé |
+|---|---|
+| **Station de métro** | Station clairement souterraine : station de métro, ou gare marquée souterraine ou en tunnel. Les gares en surface ou aériennes sont écartées. |
+| **Bunker** | `building=bunker` sans précision, ou bunker marqué comme abri pour les personnes (`bunker_type`). `military=bunker` sans cette précision et les ouvrages historiques sont écartés. |
+| **Parking souterrain** (v0.7.0) | `parking=underground`, sauf accès privé, sur autorisation ou réservé aux résidents. |
+| **Abri** | Seulement les refuges fermés (`basic_hut`, `weather_shelter`). Les abribus, abris de pique-nique, kiosques et abris sans précision sont écartés. |
+| **Mairie, bâtiment public ou officiel** | `amenity=townhall`, `building=civic`, `building=government` |
+| **École, hôpital, commissariat, lieu de culte, gymnase** | Comme dans OpenStreetMap |
+| **Espace dégagé** | Parcs et terrains de sport en plein air d'au moins 50 m de côté, les 20 plus proches par personne |
+
+Partout : un lieu privé, sans accès, en ruine ou à l'abandon est écarté. Les lieux ajoutés à la main sont toujours gardés. Deux lieux ne sont regroupés que s'ils sont du même type, à moins de 50 m.
+
+**Avec vos propres étiquettes OpenStreetMap** (Réglages avancés), rien n'est écarté : un lieu qui serait refusé est listé comme simple « Abri ». Vérifiez donc ce que vous ajoutez. `&` réunit deux conditions dans une étiquette : `amenity=parking&parking=underground`.
+
+Après la mise à jour vers la v0.7.0, la liste est téléchargée à nouveau aussitôt. Tant que ce n'est pas fait, les « métros » et « abris » de l'ancienne liste ne sont plus utilisés.
+
+---
+
 ## Types de menaces et scoring
 
-Le choix du meilleur abri combine **type de menace × type d'abri × distance**. La matrice ci-dessous donne le score de base (0 = inutile/dangereux, 10 = idéal). Le score final ajoute un bonus de proximité.
+Le choix combine **type de menace × type de lieu × temps de trajet**. La table donne la note de chaque type (0 = inutile ou dangereux, 10 = idéal).
 
-| Type abri | 🌪️ Tempête | 🌍 Séisme | 🎯 Attaque | ⚔️ Conflit armé | 🌊 Inondation | ☢️ Nucléaire/Chimique |
+| Type de lieu | 🌪️ Tempête | 🌍 Séisme | 🎯 Attaque | ⚔️ Conflit armé | 🌊 Inondation | ☢️ Nucléaire/Chimique |
 |---|---|---|---|---|---|---|
 | **subway** (métro) | **10** | 2 | 9 | **10** | 1 | 8 |
 | **bunker** | 9 | 2 | **10** | **10** | 1 | **10** |
+| **underground_parking** (parking souterrain) _v0.7.0_ | 6 | 1 | 7 | 9 | 0 | 8 |
 | **civic** (mairie) | 8 | 3 | 7 | 6 | **8** | 4 |
 | **school** (école) | 7 | 4 | 5 | 5 | 7 | 3 |
 | **worship** (lieu de culte) | 6 | 3 | 6 | 4 | 6 | 2 |
-| **shelter** (abri générique OSM) | 5 | 5 | 3 | 3 | 4 | 1 |
+| **shelter** (refuge fermé) | 5 | 5 | 3 | 3 | 4 | 1 |
 | **sports** (gymnase) | 4 | 7 | 2 | 2 | 5 | 1 |
 | **hospital** | 3 | 4 | 4 | 4 | 7 | 3 |
 | **government** (bât. officiel) | 3 | 3 | 6 | 5 | 7 | 4 |
 | **police** (commissariat) _v0.6.4_ | 5 | 3 | **9** | 6 | 5 | 3 |
-| **open_space** (terrain ouvert) | 1 | **10** | 1 | 1 | 3 | 0 |
+| **open_space** (espace dégagé) | 1 | **10** | 1 | 1 | 3 | 0 |
 
-**Logique** : tempête → souterrains/enfermés · séisme → **inversé** (fuir les structures, préférer l'ouvert) · attaque/conflit → bunker/métro/police · inondation → bâtiments en hauteur · NRBC → étanchéité (bunker).
+**La note du type** :
+- **pendant une alerte** : celle de la menace en cours. Un lieu noté moins de 3 n'est **jamais** recommandé, même s'il est seul ;
+- **sans alerte** : la moyenne sur les dangers cochés dans les options.
 
-**Formule finale (v0.6.3+)** :
+**Formule** :
 ```
-1. Filtrer par personne : shelters à ≤ search_radius × 1.5 (élargi à × 3 si < 3 candidats)
-2. score = table[menace][type] × 10 + max(0, 10 × (1 - distance_m / 15000))
-3. Le plus haut score gagne
+score = note du type - minutes de trajet / 5
 ```
+Le plus haut score gagne : 5 minutes de trajet en plus coûtent 1 point. Le trajet est celui du serveur d'itinéraires s'il est activé et répond ; sinon, il est estimé à vol d'oiseau avec le mode de déplacement choisi à l'installation.
 
-**Surcharger** : créer `shelter_finder_scores.yaml` dans `/config` avec ta propre matrice.
+**Distance limite** : seuls comptent les lieux à moins de 1,5 fois la distance de recherche de la personne (3 fois s'il y en a moins de 3). Sans alerte, si aucun lieu n'est dans cette limite, le meilleur des lieux connus est montré, même loin. Pendant une alerte, la notification dit alors qu'aucun lieu adapté n'est connu.
+
+**Quand le lieu change** : sans alerte, il est recalculé quand la liste des abris est mise à jour, ou environ 30 secondes après un déplacement d'au moins 100 m. Pendant une alerte, la carte et les capteurs montrent le lieu envoyé sur le téléphone ; une fois les relances finies, ou la personne à l'abri, ils la suivent de nouveau, sans nouvelle notification.
 
 ---
 
@@ -447,7 +495,7 @@ automation:
             priority: high
 ```
 
-### 3. Alerter si un proche est trop loin de tout abri
+### 3. Alerter si un proche est trop loin du lieu recommandé
 
 ```yaml
 automation:
@@ -462,7 +510,7 @@ automation:
         data:
           title: "Shelter Finder"
           message: >
-            Tu es a {{ states('sensor.alice_shelter_distance') }}m du premier abri.
+            Tu es a {{ states('sensor.alice_shelter_distance') }}m du lieu recommandé.
 ```
 
 ### 4. Auto-annuler quand tout le monde est en sécurité

@@ -1,7 +1,7 @@
 // Shelter Finder Map Card — Lovelace custom card
 // Vanilla HTMLElement approach — no Lit dependency
 
-const CARD_VERSION = "0.6.9"; // must match manifest.json (checked by the tests)
+const CARD_VERSION = "0.7.0"; // must match manifest.json (checked by the tests)
 const LEAFLET_CSS_URL = "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css";
 const LEAFLET_JS_URL = "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js";
 const PERSON_COLORS = ["#3182ce", "#e53e3e", "#38a169", "#d69e2e", "#805ad5", "#dd6b20", "#319795", "#b83280"];

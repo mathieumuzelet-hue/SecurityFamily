@@ -2,6 +2,64 @@
 
 All notable changes to Shelter Finder are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+Version 0.7.0. Places suited to the danger: without an alert, the map shows the
+most versatile ones; during an alert, those suited to that threat.
+
+### Added
+- Underground car parks, a new type of place (`underground_parking`), also for
+  custom places.
+- Town halls and hospitals mapped as `amenity` are searched, and
+  `military=bunker` elements, kept only if marked as a shelter for people.
+  Large parks and hospitals mapped as relations are read.
+- "Dangers to consider" in the options, page "Shelter search".
+- Card: one pictogram per type, a line that says what the places are chosen for,
+  French type names and suited threats when a place is tapped.
+- `rated_for` attribute of `binary_sensor.alert`, and `rating` and `good_for`
+  for each of its places.
+- `&` joins two conditions in one custom OpenStreetMap tag.
+
+### Changed
+- `sensor.*_shelter_nearest`, and the distance and ETA sensors, now describe the
+  recommended place, not always the nearest one. The names of the entities do
+  not change.
+- Recommendation: rating of the type, minus one point per 5 minutes of travel.
+  Without an alert, the rating is the mean over the enabled threats.
+- The option of enabled threats now has an effect.
+- During an alert, a place rated under 3 for the threat is never recommended.
+  No place at all may be proposed: the notification then says so.
+- During an alert, the map and the sensors show the place sent to the phones.
+  After the last reminder, or once safe, they follow the person.
+- The `score` attribute of the nearest sensor has a new scale: about 10 or less,
+  may be negative.
+- The `shelters` attribute of `binary_sensor.alert` is no longer kept in the
+  history.
+- Notifications give the type of the place in French.
+- Card: smaller markers for average places, unsuited places hidden during an
+  alert, walking times only up to 10 km.
+- Only nearby places of the same type, less than 50 m apart, are merged.
+- Parks and pitches do not count to widen the search.
+
+### Fixed
+- Surface and elevated railway stations are no longer taken for metro stations.
+  A station must be clearly underground.
+- Bus shelters, picnic shelters and other open ones are gone: only closed huts
+  (`basic_hut`, `weather_shelter`) are kept.
+- Ruins, abandoned and historic works are no longer proposed. Of the bunkers,
+  only a `building=bunker` without a type, or one marked as a shelter for people
+  (`bunker_type`), is kept. `military=bunker` alone is refused.
+- Private places and places without access are left out.
+- A failure of the route server no longer leaves a person without a place:
+  straight-line distances are used.
+- The map shows the new place even when the person has not moved.
+
+### Upgrading
+- The saved shelter list is downloaded again at once. Until it succeeds, the
+  stations and shelters of the old list are not used.
+- With your own OpenStreetMap tags, nothing is left out: a place that would be
+  refused is listed as a plain shelter.
+
 ## [0.6.9] — 2026-12-22
 
 The map background works again: CARTO now asks for a key.
