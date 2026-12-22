@@ -15,7 +15,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .cache import ShelterCache
-from .overpass import OverpassClient
+from .overpass import OverpassClient, describe_error
 from .shelter_logic import compute_adaptive_radii, merge_shelters_and_pois
 
 _LOGGER = logging.getLogger(__name__)
@@ -140,7 +140,7 @@ class ShelterUpdateCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                     )
                     _LOGGER.warning(
                         "Shelter list not updated (%s), %s; next try in %d min",
-                        err or type(err).__name__,
+                        describe_error(err),
                         "no list yet" if saved is None else "keeping the previous one",
                         delay.total_seconds() / 60,
                     )

@@ -18,17 +18,27 @@ Version 0.6.9. The map background works again: CARTO now asks for a key.
 - The map opens on the logged-in person, else on the home, with the people within
   10 km. It used to show everybody, on top of each other when far apart.
 - The map keeps its position when its page is left and opened again.
+- Real routes: one request per person for all the shelters (up to 50), shared by
+  the sensors and the alert, instead of up to 30. An own server that does not
+  offer the `table` service of OSRM still works, with one request per shelter.
+- The public route servers get at most one request per second, alerts first, and
+  none for as long as they ask after a "429 Too Many Requests". An alert waits
+  2.5 seconds at most, then uses straight-line distances.
 
 ### Fixed
 - The map card was often missing ("Custom element doesn't exist:
   shelter-map-card"), when it loaded before the frontend of Home Assistant.
 - Browsers could keep the card of the previous version after an update.
 - The browser console shows the real version of the card.
+- Real routes and straight lines were compared with each other when the server
+  answered only in part, or beyond the ten nearest shelters: shelters without an
+  answer were unduly preferred. Shelters that cannot be reached are left out.
 
 ### Security
 - Shelter names and types, names of people and sensor states are no longer
   inserted as HTML in the map. Shelter names come from OpenStreetMap, which
   anyone can edit.
+- The log no longer holds the position of a person when the route server fails.
 
 ## [0.6.8] — 2026-12-22
 

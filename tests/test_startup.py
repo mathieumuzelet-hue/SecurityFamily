@@ -331,3 +331,11 @@ async def test_someone_located_later_does_not_hammer_a_failing_server(
         ha.states.async_set(BOB, "unknown")
         await settle(ha)
     assert overpass.await_count == count
+
+
+async def test_a_failed_download_is_logged_without_any_position(ha, overpass, caplog) -> None:
+    overpass.side_effect = ValueError("http://x/?data=48.8530,2.3499")
+    await start(ha)
+    await settle(ha)
+    assert "Shelter list not updated (ValueError)" in caplog.text
+    assert "48.8530" not in caplog.text

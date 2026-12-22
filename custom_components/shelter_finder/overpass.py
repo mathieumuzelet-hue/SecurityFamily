@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 import aiohttp
@@ -87,6 +88,19 @@ def _extract_elements(data: Any) -> list[dict[str, Any]]:
     return data["elements"]
 
 
+def describe_error(err: Exception) -> str:
+    """Describe a failure for the log, without the position of anyone.
+
+    The text of an error may quote the request, so only ours is kept, less
+    whatever looks like a coordinate.
+    """
+    if isinstance(err, aiohttp.ClientResponseError):
+        return f"HTTP {err.status}"
+    if isinstance(err, OverpassError):
+        return re.sub(r"-?\d+\.\d{2,}", "...", str(err)[:200])
+    return type(err).__name__
+
+
 class OverpassClient:
     def __init__(self, session: aiohttp.ClientSession, url: str = DEFAULT_OVERPASS_URL, tags: list[str] | None = None) -> None:
         self._session = session
@@ -103,7 +117,7 @@ class OverpassClient:
             try:
                 return await self._fetch_from_url(url, query)
             except Exception as err:
-                _LOGGER.warning("Overpass %s failed: %s, trying next", url, err)
+                _LOGGER.warning("Overpass %s failed: %s, trying next", url, describe_error(err))
                 last_error = err
         raise last_error
 

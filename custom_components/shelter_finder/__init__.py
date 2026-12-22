@@ -272,6 +272,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         transport_mode=transport_mode,
     )
 
+    entry.async_on_unload(routing_service.close)
+
     storage_dir = Path(hass.config.path(".storage"))
     cache = ShelterCache(storage_dir, ttl_hours=cache_ttl)
     overpass_client = OverpassClient(session=session, url=overpass_url, tags=custom_tags)

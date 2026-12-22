@@ -45,8 +45,9 @@ Alerts can be fired manually, via an external webhook, or automatically by the M
 ### v0.6.9
 
 - **Fond de carte réparé** : celui de Home Assistant (2026.10 ou plus récent), sinon le Plan IGN, ou le fournisseur de votre choix ([détails](#fond-de-carte)).
+- **Itinéraires réels plus sobres** : une seule demande par personne au serveur d'itinéraires, au plus une par seconde vers les serveurs publics, et jamais de position dans le journal.
 - **Vue de départ lisible** : la carte s'ouvre sur vous ou sur le domicile, avec un bouton pour voir chaque personne ou tout le monde.
-- _Repaired map background (Home Assistant's own, else Plan IGN, or your own provider), and a readable first view with a button for each person._
+- _Repaired map background (Home Assistant's own, else Plan IGN, or your own provider), a readable first view with a button for each person, and far fewer requests to the route server._
 
 ### v0.6.8
 
@@ -270,7 +271,7 @@ L'intégration regroupe toutes ses entités. Ouvre la carte de l'intégration po
 Le sensor `sensor.{person}_shelter_nearest` expose en attributs :
 - `latitude`, `longitude` — coordonnées de l'abri (pour lien navigation)
 - `shelter_type` — `subway`, `bunker`, `civic`, `school`...
-- `distance_m` — distance réelle (OSRM si activé, sinon haversine)
+- `distance_m` — distance réelle (OSRM si activé), sinon à vol d'oiseau. Les deux ne sont jamais comparées entre elles : si le serveur ne répond pas, tout est calculé à vol d'oiseau
 - `eta_minutes` — temps de marche estimé
 - `route_source` — `"osrm"` ou `"haversine"` (v0.6)
 

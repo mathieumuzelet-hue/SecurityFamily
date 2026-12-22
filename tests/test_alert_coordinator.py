@@ -23,7 +23,7 @@ class _FakeRoutingService:
             RouteResult(distance_m=999.0, eta_seconds=500.0, source="osrm"),
         )
 
-    async def async_get_routes_batch(self, person_lat, person_lon, candidates, top_n=10):
+    async def async_get_routes_batch(self, person_lat, person_lon, candidates, urgent=False):
         out: dict[str, RouteResult] = {}
         for c in candidates:
             r = await self.async_get_route(person_lat, person_lon, c["latitude"], c["longitude"])

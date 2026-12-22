@@ -76,7 +76,10 @@ async def _async_find_nearest_shelter(
                         "eta_minutes": calculate_eta_minutes(d, "walking")}
         return best
 
-    routes = await routing_service.async_get_routes_batch(lat, lon, normalized, top_n=10)
+    # Only the first ones are used. A real route is never shorter than the
+    # straight line, so the nearest shelter is among them.
+    normalized.sort(key=lambda s: haversine_distance(lat, lon, s["latitude"], s["longitude"]))
+    routes = await routing_service.async_get_routes_batch(lat, lon, normalized)
     best = None
     best_dist = float("inf")
     for s in normalized:

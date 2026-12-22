@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import pytest
 
 from custom_components.shelter_finder import overpass
@@ -188,3 +189,23 @@ def test_user_agent_is_name_and_manifest_version() -> None:
         (Path(overpass.__file__).parent / "manifest.json").read_text(encoding="utf-8")
     )
     assert USER_AGENT == f"ShelterFinder-HomeAssistant/{manifest['version']}"
+
+
+async def test_failures_are_logged_without_any_position(caplog) -> None:
+    errors = [
+        OverpassError('runtime error: around:2000,48.8530,2.3499 timed out'),
+        aiohttp.InvalidURL("http://x/?data=48.8530,2.3499"),
+        aiohttp.ClientResponseError(
+            MagicMock(real_url="http://x/48.8530,2.3499"), (), status=504, message="48.8530",
+        ),
+        TimeoutError(),
+    ]
+    client = OverpassClient(session=MagicMock(), url="https://overpass.example/api")
+    with (
+        patch.object(client, "_fetch_from_url", AsyncMock(side_effect=errors)),
+        pytest.raises(TimeoutError),
+    ):
+        await client.fetch_shelters(48.8530, 2.3499, 2000)
+    assert "48.85" not in caplog.text and "2.349" not in caplog.text
+    assert "runtime error" in caplog.text
+    assert "HTTP 504" in caplog.text

@@ -20,6 +20,7 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 from custom_components.shelter_finder.const import CONF_PERSONS, DOMAIN
 from custom_components.shelter_finder.webhook import async_handle_webhook
 from tests.fakes import FakeResponse, FakeSession, geo, vigilance
+from tests.test_routing_table import Server, table
 from tests.test_setup_entry import PKG, SHELTERS, ha, overpass, setup  # noqa: F401
 
 ALICE, BOB = "person.alice", "person.bob"
@@ -348,6 +349,26 @@ async def test_broken_routing_still_gives_a_shelter(ha, phones, start, failure) 
         await press(ha, "trigger_alert")
     assert "Abri: Abri" in phones.of("alice")[0]["message"]
     assert len(phones.of("bob")) == 1
+
+
+async def test_one_route_request_per_person(ha, phones, start) -> None:
+    """Three sensors and a notification each, but a single search."""
+    ha.states.async_set(BOB, "not_home", {"latitude": 48.87, "longitude": 2.34})
+    entry = await start()
+    server = Server(lambda url: table(*[777] * url.count(";")))
+    routing = ha.data[DOMAIN][entry.entry_id]["routing_service"]
+    coordinator = ha.data[DOMAIN][entry.entry_id]["coordinator"]
+    routing.enabled, routing.session = True, server
+    with (
+        patch(f"{PKG}.routing._PUBLIC_GATES", {}),
+        patch(f"{PKG}.routing.PUBLIC_INTERVAL_S", 0.01),
+    ):
+        coordinator.async_set_updated_data(list(coordinator.data))
+        await ha.async_block_till_done()
+        await press(ha, "trigger_alert")
+    people = {url.split("/foot/")[1].split(";")[0] for url in server.calls}
+    assert len(server.calls) == len(people) == 2
+    assert "Distance: 777m" in phones.of("alice")[0]["message"]
 
 
 async def test_shelter_search_failure_still_alerts(ha, phones, start) -> None:
