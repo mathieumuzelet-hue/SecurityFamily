@@ -389,7 +389,9 @@ class ShelterFinderOptionsFlow(OptionsFlow):
     ) -> FlowResult:
         errors: dict[str, str] = {}
         cur = self._current()
-        threats = cur.get(CONF_ENABLED_THREATS) or THREAT_TYPES
+        # An unknown one would be refused by the form.
+        saved = cur.get(CONF_ENABLED_THREATS) or []
+        threats = [t for t in THREAT_TYPES if t in saved] or THREAT_TYPES
         radius: float | None = None
         if user_input is not None and not user_input[CONF_ENABLED_THREATS]:
             errors[CONF_ENABLED_THREATS] = "threats_required"

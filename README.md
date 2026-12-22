@@ -46,9 +46,9 @@ Alerts can be fired manually, via an external webhook, or automatically by the M
 
 - **Des lieux adaptés au danger** : sans alerte, la carte montre les lieux les plus polyvalents pour les dangers cochés ; pendant une alerte, les mieux adaptés à la menace. Il se peut qu'aucun lieu ne soit proposé : la notification le dit alors.
 - **Recommandé ne veut plus dire le plus proche** : `sensor.{person}_shelter_nearest`, la distance et le temps de trajet décrivent le lieu recommandé.
-- **Lieux triés plus sévèrement** : fini les gares en surface, les abribus et les bunkers historiques ou en ruine ; les parkings souterrains arrivent ([détails](#lieux-recherchés)).
-- **Carte plus lisible** : un pictogramme par type, et une ligne qui dit pour quoi les lieux sont choisis.
-- _Places suited to the danger: the most versatile ones without an alert, those suited to the threat during one. The "nearest" sensors now describe the recommended place._
+- **Lieux triés plus sévèrement** : fini les gares en surface, les abribus et les bunkers historiques ou en ruine ; les parkings souterrains, les parcs et les terrains de sport arrivent ([détails](#lieux-recherchés)).
+- **Carte plus lisible** : un pictogramme par type, une ligne qui dit pour quoi les lieux sont choisis, l'étoile toujours au-dessus, et seulement les mieux notés là où les lieux sont serrés (zoomez pour voir les autres).
+- _Places suited to the danger: the most versatile ones without an alert, those suited to the threat during one. Where places are close together, the map draws the best rated: zoom in for the others. The "nearest" sensors now describe the recommended place._
 
 ### v0.6.9
 
@@ -282,8 +282,9 @@ Le sensor `sensor.{person}_shelter_nearest` expose en attributs :
 - `source` — `"manual"` pour un lieu ajouté à la main
 - `score` — note du type moins minutes de trajet / 5 : 10 au plus, parfois négative (nouvelle échelle en v0.7.0)
 - `distance_m` — distance réelle (OSRM si activé), sinon à vol d'oiseau. Les deux ne sont jamais comparées entre elles : si le serveur ne répond pas, tout est calculé à vol d'oiseau
-- `eta_minutes` — temps de trajet estimé
 - `route_source` — `"osrm"` ou `"haversine"` (v0.6)
+
+Le temps de trajet est dans `sensor.{person}_shelter_eta`.
 
 Le `binary_sensor.alert` expose :
 - `threat_type` — type de menace
@@ -334,7 +335,9 @@ Affiche : marqueurs personnes (cercles colorés), marqueurs des lieux, lignes po
 
 Au-dessus de la carte, une ligne dit pour quoi les lieux sont choisis : « Abris polyvalents », « Lieux adaptés : séisme », ou « Aucun lieu adapté connu : suivez les consignes des autorités ».
 
-Un clic sur un lieu donne son type, la distance pour chaque personne et les dangers pour lesquels il est adapté. Le temps « à pied » n'est indiqué que jusqu'à 10 km ; pour le lieu recommandé, c'est le temps de trajet des capteurs.
+L'étoile est toujours au-dessus des autres marqueurs. Là où les lieux sont serrés, seuls les mieux notés sont dessinés : les autres apparaissent en zoomant, et la ligne au-dessus de la carte dit « zoomez pour voir plus de lieux ». Les lieux ajoutés à la main sont toujours dessinés.
+
+Un clic sur un lieu donne son type, la distance pour chaque personne et les dangers cochés pour lesquels il est adapté. Le temps « à pied » n'est indiqué que jusqu'à 10 km ; pour le lieu recommandé, c'est le temps de trajet des capteurs.
 
 La ressource JS est enregistrée automatiquement — pas de YAML à éditer.
 
@@ -437,9 +440,9 @@ Le choix combine **type de menace × type de lieu × temps de trajet**. La table
 ```
 score = note du type - minutes de trajet / 5
 ```
-Le plus haut score gagne : 5 minutes de trajet en plus coûtent 1 point. Le trajet est celui du serveur d'itinéraires s'il est activé et répond ; sinon, il est estimé à vol d'oiseau avec le mode de déplacement choisi à l'installation.
+Le plus haut score gagne : 5 minutes de trajet en plus coûtent 1 point. Le trajet est celui du serveur d'itinéraires s'il est activé et répond ; sinon, il est estimé à vol d'oiseau avec le mode choisi dans l'option « Je vais à l'abri » (page **Recherche d'abris**), ou à l'installation si cette page n'a jamais été enregistrée.
 
-**Distance limite** : seuls comptent les lieux à moins de 1,5 fois la distance de recherche de la personne (3 fois s'il y en a moins de 3). Sans alerte, si aucun lieu n'est dans cette limite, le meilleur des lieux connus est montré, même loin. Pendant une alerte, la notification dit alors qu'aucun lieu adapté n'est connu.
+**Distance limite** : seuls comptent les lieux à moins de 1,5 fois la distance de recherche de la personne (3 fois s'il y en a moins de 3). Sans alerte, si aucun lieu n'est dans cette limite, le meilleur des lieux connus est montré, jusqu'à 15 km à vol d'oiseau ; au-delà, aucun lieu n'est proposé. Pendant une alerte, cet élargissement n'existe pas : la notification dit qu'aucun lieu adapté n'est connu.
 
 **Quand le lieu change** : sans alerte, il est recalculé quand la liste des abris est mise à jour, ou environ 30 secondes après un déplacement d'au moins 100 m. Pendant une alerte, la carte et les capteurs montrent le lieu envoyé sur le téléphone ; une fois les relances finies, ou la personne à l'abri, ils la suivent de nouveau, sans nouvelle notification.
 
@@ -510,7 +513,7 @@ automation:
         data:
           title: "Shelter Finder"
           message: >
-            Tu es a {{ states('sensor.alice_shelter_distance') }}m du lieu recommandé.
+            Tu es à {{ states('sensor.alice_shelter_distance') }}m du lieu recommandé.
 ```
 
 ### 4. Auto-annuler quand tout le monde est en sécurité

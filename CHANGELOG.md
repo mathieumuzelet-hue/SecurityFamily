@@ -10,6 +10,8 @@ most versatile ones; during an alert, those suited to that threat.
 ### Added
 - Underground car parks, a new type of place (`underground_parking`), also for
   custom places.
+- Parks and sports pitches are searched, as open spaces (at least 50 m wide, the
+  20 nearest per person).
 - Town halls and hospitals mapped as `amenity` are searched, and
   `military=bunker` elements, kept only if marked as a shelter for people.
   Large parks and hospitals mapped as relations are read.
@@ -35,9 +37,16 @@ most versatile ones; during an alert, those suited to that threat.
   may be negative.
 - The `shelters` attribute of `binary_sensor.alert` is no longer kept in the
   history.
+- Without an alert, someone far from every known place is shown the best one
+  within 15 km in a straight line. Beyond, no place is proposed.
+- Travel times without a real route use the option "I go to the shelter", once
+  saved, instead of the choice made at the first setup.
 - Notifications give the type of the place in French.
 - Card: smaller markers for average places, unsuited places hidden during an
-  alert, walking times only up to 10 km.
+  alert, walking times only up to 10 km. The star is always on top. Where places
+  are close together, only the best rated are drawn: the others appear when
+  zooming in, and the line above the map says so. Places added by hand are always
+  drawn.
 - Only nearby places of the same type, less than 50 m apart, are merged.
 - Parks and pitches do not count to widen the search.
 

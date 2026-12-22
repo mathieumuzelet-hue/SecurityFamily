@@ -47,7 +47,7 @@ SAVED = {
     "adaptive_radius": False,
     "osrm_enabled": True,
     "osrm_transport_mode": "driving",
-    "enabled_threats": ["flood", "storm"],
+    "enabled_threats": ["storm", "flood"],
     "department": "2A",
     "provider_poll_interval": 91,
     "cache_ttl": 13,
@@ -329,6 +329,15 @@ async def test_search_page_shows_the_current_threats(ha, options, data, expected
     form = await open_page(ha, entry, "search")
     assert shown(form)["enabled_threats"] == expected
     assert choices(form, "enabled_threats") == THREAT_TYPES
+
+
+@pytest.mark.parametrize(("saved", "expected"), [
+    (["flood", "zombies", "storm"], ["storm", "flood"]), (["zombies"], THREAT_TYPES),
+])
+async def test_an_unknown_saved_threat_does_not_block_the_page(ha, saved, expected) -> None:
+    entry = await setup(ha, {"enabled_threats": saved})
+    await edit(ha, entry, "search", search_radius=3)
+    assert entry.options["enabled_threats"] == expected
 
 
 async def test_chosen_threats_are_saved_and_used_at_once(ha) -> None:
