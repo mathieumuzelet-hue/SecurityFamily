@@ -79,6 +79,12 @@ const MIN_SUITABLE_RATING = 3;
 // there is nothing: wait before saying that there is nothing.
 const SEARCH_MS = 5000;
 
+// Width of the markers, in pixels.
+const MARKER_PX = { star: 44, normal: 28, small: 20, person: 36 };
+const MARKER_LEVEL = { star: 2000, normal: 0, small: -500 }; // people are at 1000
+// From the centre of a star to a person or another star: both can be read.
+const STAR_GAP_PX = 36;
+
 // By value of the shelter_list attribute of binary_sensor.alert
 const LIST_NOTICES = {
   searching: "Recherche des abris en cours\u2026",
@@ -363,33 +369,117 @@ function shelterDisplay(shelter, alertActive, isRecommended) {
   return "hidden";
 }
 
+// Like the labels of a map: the most useful markers first, the others if there
+// is room. Pixels in, pixels out: places are { x, y, display, manual, rating,
+// distance }, persons { x, y }. Returns { display, dx, dy } for each place,
+// where dx and dy move only the drawing.
+function layoutMarkers(places, persons) {
+  var cells = new Map(); // so that each marker is compared with its neighbours only
+  var CELL = 48;
+
+  function eachCell(x, y, half, visit) {
+    for (var i = Math.floor((x - half) / CELL); i <= Math.floor((x + half) / CELL); i++) {
+      for (var j = Math.floor((y - half) / CELL); j <= Math.floor((y + half) / CELL); j++) visit(i + ":" + j);
+    }
+  }
+  function add(x, y, size) {
+    eachCell(x, y, size / 2, function(key) {
+      if (!cells.has(key)) cells.set(key, []);
+      cells.get(key).push({ x: x, y: y, half: size / 2 });
+    });
+  }
+  function isFree(place, display) {
+    var half = MARKER_PX[display] / 2;
+    var free = true;
+    eachCell(place.x, place.y, half, function(key) {
+      free = free && !(cells.get(key) || []).some(function(other) {
+        return Math.abs(other.x - place.x) < half + other.half && Math.abs(other.y - place.y) < half + other.half;
+      });
+    });
+    return free;
+  }
+
+  var result = places.map(function(p) { return { display: p.display, dx: 0, dy: 0 }; });
+  var taken = persons.slice(); // what a star must not cover
+  persons.forEach(function(p) { add(p.x, p.y, MARKER_PX.person); });
+  places.forEach(function(place, i) {
+    if (place.display !== "star") return;
+    var shift = _starShift(place, taken);
+    result[i].dx = shift.dx;
+    result[i].dy = shift.dy;
+    var drawn = { x: place.x + shift.dx, y: place.y + shift.dy };
+    taken.push(drawn);
+    add(drawn.x, drawn.y, MARKER_PX.star);
+  });
+
+  function rating(place) { return place.rating == null ? GOOD_RATING : place.rating; }
+  places.map(function(_, i) { return i; }).filter(function(i) {
+    return places[i].display !== "star";
+  }).sort(function(i, j) {
+    var a = places[i], b = places[j];
+    return (b.manual ? 1 : 0) - (a.manual ? 1 : 0) || rating(b) - rating(a) || a.distance - b.distance;
+  }).forEach(function(i) {
+    var place = places[i];
+    var display = place.display;
+    if (!isFree(place, display)) {
+      display = place.manual || (display === "normal" && isFree(place, "small")) ? "small" : "hidden";
+    }
+    result[i].display = display;
+    if (display !== "hidden") add(place.x, place.y, MARKER_PX[display]);
+  });
+  return result;
+}
+
+// The shortest move that takes a star off the people and the other stars.
+function _starShift(star, taken) {
+  function gap(dx, dy) {
+    return taken.reduce(function(min, t) {
+      return Math.min(min, Math.hypot(star.x + dx - t.x, star.y + dy - t.y));
+    }, Infinity);
+  }
+  if (gap(0, 0) >= STAR_GAP_PX) return { dx: 0, dy: 0 };
+  var nearest = taken.reduce(function(a, b) {
+    return Math.hypot(star.x - b.x, star.y - b.y) < Math.hypot(star.x - a.x, star.y - a.y) ? b : a;
+  });
+  // Away from the nearest one first, upwards if it is at the same point.
+  var away = star.x === nearest.x && star.y === nearest.y
+    ? -Math.PI / 2 : Math.atan2(star.y - nearest.y, star.x - nearest.x);
+  for (var radius = 4; radius <= 80; radius += 4) {
+    for (var k = 0; k < 16; k++) {
+      var angle = away + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 8;
+      var dx = radius * Math.cos(angle), dy = radius * Math.sin(angle);
+      if (gap(dx, dy) >= STAR_GAP_PX - 0.01) return { dx: dx, dy: dy }; // 0.01: rounding
+    }
+  }
+  return { dx: 0, dy: 0 };
+}
+
 function _svg(path, size, style) {
   return '<svg aria-hidden="true" viewBox="0 0 24 24" width="' + size + '" height="' + size +
     '" style="display:block;' + style + '"><path d="' + path + '"/></svg>';
 }
 
-function createShelterIcon(L, shelterType, display) {
+function createShelterIcon(L, shelterType, display, dx, dy) {
   var kind = _kind(shelterType);
-  var size, html;
+  var size = MARKER_PX[display];
+  var html;
   if (display === "star") {
-    size = 44;
     html = '<div style="position:relative">' +
       '<div style="position:absolute;inset:0;border-radius:50%;background:#d69e2e;opacity:0.25;animation:shelter-pulse 2s ease-in-out infinite"></div>' +
       _svg(STAR_ICON, size, "position:relative;overflow:visible;fill:#f6ad15;stroke:#5f370e;stroke-width:1.2;stroke-linejoin:round;filter:drop-shadow(0 0 2px white) drop-shadow(0 2px 3px rgba(0,0,0,0.4))") +
       '</div>';
   } else {
     var small = display === "small";
-    size = small ? 18 : 28;
     html = '<div style="box-sizing:border-box;width:' + size + 'px;height:' + size + 'px;display:flex;align-items:center;justify-content:center;background:' + kind.color +
-      ';border:1px solid white;border-radius:' + (small ? "50%;opacity:0.65" : "6px;box-shadow:0 1px 4px rgba(0,0,0,0.4)") + '">' +
+      ';border:' + (small ? "2px solid white;border-radius:50%;opacity:0.85;box-shadow:0 1px 2px rgba(0,0,0,0.3)" : "1px solid white;border-radius:6px;box-shadow:0 1px 4px rgba(0,0,0,0.4)") + '">' +
       _svg(kind.icon, small ? 12 : 20, "fill:white") + '</div>';
   }
   return L.divIcon({
     className: "shelter-poi-marker",
     html: html,
     iconSize: [size, size],
-    iconAnchor: [size / 2, size / 2],
-    popupAnchor: [0, -size / 2],
+    iconAnchor: [size / 2 - dx, size / 2 - dy],
+    popupAnchor: [dx, dy - size / 2],
   });
 }
 
@@ -402,7 +492,8 @@ const _createCardClass = (Base) => class ShelterMapCard extends Base {
     this._map = null;
     this._L = null;
     this._personMarkers = new Map();
-    this._shelterMarkers = new Map();
+    this._shelterMarkers = new Map(); // also those without room at this zoom
+    this._crowded = false; // some of them would show closer
     this._routeLines = [];
     this._shown = null; // the states behind the markers of the places
     this._noPlaceKey = null;
@@ -414,6 +505,7 @@ const _createCardClass = (Base) => class ShelterMapCard extends Base {
   }
 
   connectedCallback() {
+    if (this.config && this._hass) this._updatePlacesLine(this._hass);
     this._start();
   }
 
@@ -510,6 +602,7 @@ const _createCardClass = (Base) => class ShelterMapCard extends Base {
     var places = document.createElement("div");
     places.className = "places-line";
     places.id = "places-line";
+    places.setAttribute("role", "status");
     card.appendChild(places);
     var mapDiv = document.createElement("div");
     mapDiv.id = "map";
@@ -541,6 +634,8 @@ const _createCardClass = (Base) => class ShelterMapCard extends Base {
     var L = this._L;
     var container = this.shadowRoot.querySelector("#map");
     this._map = L.map(container, { zoomControl: true, attributionControl: true });
+    this._map.on("zoomend", function() { self._arrangeShelters(); });
+    this._map.on("moveend", function() { self._updateCrowded(); });
     if (this._view) this._map.setView(this._view.center, this._view.zoom, { animate: false });
     this._background = new TileBackground(
       L, this._map, this.config,
@@ -567,6 +662,8 @@ const _createCardClass = (Base) => class ShelterMapCard extends Base {
   _stop() {
     this._starting = false;
     this._atHome = false;
+    this._waitForSearch(null);
+    this._crowded = false;
     if (!this._map) return;
     this._background.stop();
     this._background = null;
@@ -743,7 +840,7 @@ const _createCardClass = (Base) => class ShelterMapCard extends Base {
     var attrs = (alertState && alertState.attributes) || {};
     var someone = this._getRecommendations(hass).size > 0;
     var noList = attrs.shelter_list === "searching" || attrs.shelter_list === "missing";
-    var nothing = _isAlert(alertState) && !noList && !someone && this._hasSearched(hass);
+    var nothing = this.isConnected && _isAlert(alertState) && !noList && !someone && this._hasSearched(hass);
     var known = this._waitForSearch(nothing ? attrs.threat_type + " " + attrs.triggered_at : null);
 
     var text = "";
@@ -757,6 +854,8 @@ const _createCardClass = (Base) => class ShelterMapCard extends Base {
       var threats = _threatNames(attrs.rated_for || (attrs.threat_type ? [attrs.threat_type] : []));
       text = "Lieux adapt\u00e9s" + (threats ? " : " + threats : "");
     }
+    // Not after the warning, which must stay plain.
+    if (text && this._crowded && !(nothing && known)) text += " \u00b7 zoomez pour voir plus de lieux";
     if (line.textContent !== text) line.textContent = text;
     line.style.fontWeight = nothing && known ? "bold" : "";
   }
@@ -871,9 +970,7 @@ const _createCardClass = (Base) => class ShelterMapCard extends Base {
     this._routeLines = [];
 
     // Clear old shelter markers (to handle recommended status changes)
-    this._shelterMarkers.forEach(function(marker) {
-      marker.remove();
-    });
+    this._shelterMarkers.forEach(function(entry) { entry.marker.remove(); });
     this._shelterMarkers.clear();
 
     for (var i = 0; i < shelters.length; i++) {
@@ -888,13 +985,17 @@ const _createCardClass = (Base) => class ShelterMapCard extends Base {
       seenIds.add(markerId);
 
       var label = _kind(s.type).label;
-      var marker = L.marker([s.lat, s.lon], {
-        icon: createShelterIcon(L, s.type, display),
-        title: (isReco ? "Lieu recommand\u00e9 : " : "") + label,
-        zIndexOffset: { star: 500, normal: 0, small: -500 }[display],
-      }).bindPopup(this._placePopup(s, markerId, persons, recommendations)).addTo(this._map);
-      this._shelterMarkers.set(markerId, marker);
+      var meters = persons.map(function(p) { return _haversine(p.lat, p.lon, s.lat, s.lon); });
+      this._shelterMarkers.set(markerId, {
+        lat: s.lat, lon: s.lon, type: s.type, display: display,
+        manual: s.source === "manual", rating: s.rating, distance: Math.min.apply(null, meters),
+        drawn: null, // on the map as this, or not on the map
+        marker: L.marker([s.lat, s.lon], {
+          title: (isReco ? "Lieu recommand\u00e9 : " : "") + label,
+        }).bindPopup(this._placePopup(s, markerId, persons, recommendations)),
+      });
     }
+    this._arrangeShelters();
 
     // Draw dashed route lines from each person to their recommended shelter
     persons.forEach(function(person) {
@@ -906,6 +1007,59 @@ const _createCardClass = (Base) => class ShelterMapCard extends Base {
       ).addTo(self._map);
       self._routeLines.push(line);
     });
+  }
+
+  // Which places have room at this zoom, and how they are drawn.
+  _arrangeShelters() {
+    if (!this._map || this._map.getZoom() === undefined) return; // no view yet: zoomend will come
+    var self = this;
+    var entries = Array.from(this._shelterMarkers.values());
+    // Pixels of the whole world: moving the map changes nothing.
+    function pixels(place) { return self._map.project([place.lat, place.lon]); }
+    var layout = layoutMarkers(entries.map(function(entry) {
+      return Object.assign({}, entry, pixels(entry));
+    }), this._getPersonPositions(this._hass).map(pixels));
+    entries.forEach(function(entry, i) { self._draw(entry, layout[i]); });
+    this._updateCrowded();
+  }
+
+  // The marker itself is kept, and its open popup with it.
+  _draw(entry, wanted) {
+    var marker = entry.marker;
+    if (wanted.display === "hidden") {
+      if (entry.drawn) marker.remove();
+      entry.drawn = null;
+      return;
+    }
+    var drawn = [wanted.display, Math.round(wanted.dx), Math.round(wanted.dy)];
+    if (entry.drawn && String(entry.drawn) === String(drawn)) return;
+    marker.setIcon(createShelterIcon(this._L, entry.type, drawn[0], drawn[1], drawn[2]));
+    marker.setZIndexOffset(MARKER_LEVEL[drawn[0]]);
+    if (!entry.drawn) marker.addTo(this._map);
+    entry.drawn = drawn;
+    var popup = marker.getPopup();
+    if (popup.isOpen()) {
+      // Put its tip on the new drawing, without moving the map.
+      popup.options.autoPan = false;
+      popup.setLatLng(marker.getLatLng());
+      popup.options.autoPan = true;
+    }
+  }
+
+  // Whether zooming would show more places here.
+  _updateCrowded() {
+    if (!this._map || this._map.getZoom() === undefined) return;
+    var map = this._map;
+    var view = map.getPixelBounds();
+    var crowded = map.getZoom() < map.getMaxZoom() &&
+      Array.from(this._shelterMarkers.values()).some(function(entry) {
+        if (entry.drawn) return false;
+        var at = map.project([entry.lat, entry.lon]);
+        return at.x > view.min.x && at.x < view.max.x && at.y > view.min.y && at.y < view.max.y;
+      });
+    if (crowded === this._crowded) return;
+    this._crowded = crowded;
+    this._updatePlacesLine(this._hass);
   }
 
   _placePopup(shelter, key, persons, recommendations) {

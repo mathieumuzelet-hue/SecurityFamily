@@ -26,6 +26,7 @@ class FakeElement {
     this.classList = { toggle: (n, on) => { this.active = on; }, add: () => {}, remove: () => {} };
   }
   isConnected = false;
+  setAttribute(name, value) { this[name] = value; }
   set textContent(text) { this.text = text; this.children = []; }
   get textContent() { return this.text ?? ""; }
   attachShadow() { this.shadowRoot = new FakeElement(); }
@@ -43,7 +44,7 @@ class FakeElement {
 
 /** Load the card in a new fake page. */
 function page(prepare = () => {}) {
-  const p = { maps: [], layers: [], popups: [], icons: [], fits: [], markers: [], logs: [], defined: {} };
+  const p = { maps: [], layers: [], popups: [], icons: [], fits: [], markers: [], logs: [], defined: {}, scale: 40000, maxZoom: 20 };
   const L = {
     map() {
       const map = new Emitter();
@@ -51,6 +52,8 @@ function page(prepare = () => {}) {
         box: { clientWidth: 600, clientHeight: 400 },
         getContainer: () => map.box,
         getZoom: () => 10,
+        getMaxZoom: () => p.maxZoom,
+        project: ([lat, lon]) => ({ x: (lon - 2.35) * p.scale + 50, y: (48.86 - lat) * p.scale + 50 }),
         getCenter: () => "center",
         // Exactly the tiles 0..1 x 0..1
         getPixelBounds: () => ({ min: { x: 1, y: 1 }, max: { x: 511, y: 511 } }),
@@ -79,10 +82,11 @@ function page(prepare = () => {}) {
       const marker = {
         at, options,
         bindPopup: (html) => { popup(html); return marker; },
-        getPopup: () => ({ setContent: popup }),
+        getPopup: () => ({ setContent: popup, isOpen: () => false }),
         addTo: () => { p.markers.push(marker); return marker; },
         remove: () => { p.markers = p.markers.filter((m) => m !== marker); },
         setLatLng: () => {},
+        setIcon: (icon) => { marker.options.icon = icon; }, setZIndexOffset: () => {},
       };
       return marker;
     },
@@ -104,7 +108,7 @@ function page(prepare = () => {}) {
   p.console = { info: (...a) => p.logs.push(a.join(" ")), error: () => {} };
   p.load = () => new Function(
     "window", "document", "console",
-    `"use strict";${source}; return { CARD_VERSION, IGN_SOURCE, SHELTER_KINDS, THREAT_NAMES, shelterDisplay };`,
+    `"use strict";${source}; return { CARD_VERSION, IGN_SOURCE, SHELTER_KINDS, THREAT_NAMES, shelterDisplay, layoutMarkers, GOOD_RATING, MIN_SUITABLE_RATING };`,
   )(p.window, p.document, p.console);
   prepare(p);
   Object.assign(p, p.load());
@@ -434,6 +438,9 @@ test("types and threats are the ones of the integration", () => {
     assert.match(kind.color, /^#[0-9a-f]{6}$/);
     assert.match(kind.icon, /^M/);
   }
+  const { GOOD_RATING, MIN_SUITABLE_RATING } = page();
+  assert.equal(GOOD_RATING, Number(python.match(/^GOOD_RATING = (\d+)$/m)[1]));
+  assert.equal(MIN_SUITABLE_RATING, Number(python.match(/^MIN_SUITABLE_RATING = (\d+)$/m)[1]));
   const threats = python.match(/THREAT_TYPES = \[([^\]]*)\]/)[1];
   assert.deepEqual(Object.keys(THREAT_NAMES), [...threats.matchAll(/"(\w+)"/g)].map((m) => m[1]));
 });
@@ -547,6 +554,115 @@ test("the popup of a person follows the recommendation without a move", async ()
   assert.match(alice.popup, /Parc Exemple.*1,2 km \(~18 min\)/);
 });
 
+test("the distances of a place follow a person who moves", async () => {
+  const { p, card } = await show(makeHass(alert("off", [SCHOOL])));
+  assert.match(at(p, SCHOOL).popup, /Alice : 334 m/);
+  card.hass = makeHass({ ...alert("off", [SCHOOL]), "person.alice": person("Alice", [48.852, 2.35]) });
+  assert.match(at(p, SCHOOL).popup, /Alice : 111 m/);
+});
+
+test("the places are drawn again after a detach", async () => {
+  const { p, card } = await show(makeHass({ ...alert("off", [SCHOOL, PARK]), ...recommend("alice", PARK) }));
+  card.isConnected = false;
+  card.disconnectedCallback();
+  await settle();
+  p.markers = []; // gone with the old map
+  card.isConnected = true;
+  card.connectedCallback();
+  await settle();
+  assert.ok(at(p, SCHOOL));
+  assert.equal(at(p, PARK).options.title, "Lieu recommandé : Espace dégagé");
+});
+
+// --- too many places for the screen ----------------------------------------------------------
+
+const spot = (x, y, display = "normal", more = {}) => (
+  { x, y, display, rating: display === "small" ? 4 : 7, distance: 100, manual: false, ...more }
+);
+const layout = (places, persons = []) => page().layoutMarkers(places, persons);
+const displays = (...args) => layout(...args).map((m) => m.display);
+
+test("markers that do not touch are left as they are", () => {
+  assert.deepEqual(
+    layout([spot(0, 0), spot(60, 0, "small"), spot(0, 60, "star")], [{ x: 60, y: 60 }]),
+    ["normal", "small", "star"].map((display) => ({ display, dx: 0, dy: 0 })),
+  );
+});
+
+test("a normal marker on another one becomes small, or waits for a zoom", () => {
+  assert.deepEqual(displays([spot(0, 0), spot(26, 0), spot(10, 0)]), ["normal", "small", "hidden"]);
+  assert.deepEqual(displays([spot(0, 0), spot(20, 0, "small")]), ["normal", "hidden"]);
+  assert.deepEqual(displays([spot(0, 0), spot(36, 0, "small")], [{ x: 40, y: 5 }]), ["normal", "hidden"]);
+  assert.deepEqual(displays([spot(0, 0), spot(10, 0, "star")]), ["hidden", "star"]);
+});
+
+test("the best place wins, then the closest one", () => {
+  assert.deepEqual(displays([spot(0, 0, "normal", { rating: 6 }), spot(5, 0, "normal", { rating: 9 })]), ["hidden", "normal"]);
+  assert.deepEqual(displays([spot(0, 0), spot(5, 0, "normal", { distance: 50 })]), ["hidden", "normal"]);
+});
+
+test("a place added by hand comes first and is never hidden", () => {
+  const mine = { manual: true, rating: 1 };
+  assert.deepEqual(displays([spot(0, 0, "normal", { rating: 9 }), spot(5, 0, "small", mine)]), ["hidden", "small"]);
+  assert.deepEqual(
+    displays([spot(0, 0, "small", mine), spot(2, 0, "normal", mine)], [{ x: 0, y: 0 }]), ["small", "small"],
+  );
+});
+
+test("a star moves off the people and the other stars, no more than needed", () => {
+  const people = [{ x: 100, y: 100 }, { x: 130, y: 100 }];
+  const places = [spot(100, 100, "star"), spot(104, 98, "star"), spot(75, 100, "star")];
+  const drawn = layout(places, people).map((m, i) => {
+    assert.equal(m.display, "star");
+    assert.ok(Math.hypot(m.dx, m.dy) <= 80);
+    return { x: places[i].x + m.dx, y: places[i].y + m.dy };
+  });
+  drawn.forEach((star, i) => {
+    for (const other of [...people, ...drawn.slice(0, i)]) {
+      assert.ok(Math.hypot(star.x - other.x, star.y - other.y) >= 35.9);
+    }
+  });
+  const [near] = layout([spot(130, 100, "star")], [{ x: 100, y: 100 }]);
+  assert.ok(near.dx > 0 && near.dx <= 10 && Math.abs(near.dy) < 1); // straight away
+});
+
+test("a thousand places are arranged at once", () => {
+  const places = Array.from({ length: 1000 }, (_, i) => spot((i * 37) % 900, (i * 91) % 700));
+  const { layoutMarkers } = page();
+  const start = performance.now();
+  const result = layoutMarkers(places, []);
+  assert.ok(performance.now() - start < 100);
+  assert.ok(result.some((m) => m.display === "hidden") && result.some((m) => m.display === "normal"));
+});
+
+const NEXT_DOOR = { ...SCHOOL, name: "École voisine", lat: 48.8531, rating: 6 };
+
+test("zooming in shows the places that had no room, and keeps the others", async () => {
+  const { p, card, maps } = await show(makeHass(alert("off", [SCHOOL, NEXT_DOOR])));
+  const kept = at(p, SCHOOL);
+  assert.equal(at(p, NEXT_DOOR), undefined);
+  assert.equal(placesLine(card), "Abris polyvalents · zoomez pour voir plus de lieux");
+  p.scale *= 10;
+  maps[0].fire("zoomend");
+  maps[0].fire("moveend");
+  assert.ok(at(p, NEXT_DOOR));
+  assert.equal(at(p, SCHOOL), kept); // the same marker: an open popup stays
+  assert.equal(placesLine(card), "Abris polyvalents");
+  p.scale /= 10;
+  maps[0].fire("zoomend");
+  assert.equal(at(p, NEXT_DOOR), undefined);
+});
+
+test("zooming is not suggested for nothing", async () => {
+  // Out of the screen.
+  const far = [SCHOOL, NEXT_DOOR].map((s) => ({ ...s, lat: s.lat - 0.1 }));
+  let { card } = await show(makeHass(alert("off", far)));
+  assert.equal(placesLine(card), "Abris polyvalents");
+  // Already as close as possible.
+  ({ card } = await show(makeHass(alert("off", [SCHOOL, NEXT_DOOR])), {}, page((q) => { q.maxZoom = 10; })));
+  assert.equal(placesLine(card), "Abris polyvalents");
+});
+
 // --- line above the map --------------------------------------------------------------------
 
 test("the line says what the places are chosen for", async () => {
@@ -578,6 +694,28 @@ test("no suited place is only announced once the search has had time", async (t)
   assert.match(placesLine(card), /^Aucun/);
   card.hass = makeHass({ ...nothing, ...alert("on", [], { threat_type: "flood", rated_for: ["flood"] }) });
   assert.equal(placesLine(card), "Lieux adaptés : inondation");
+});
+
+test("a card attached again waits for the search again", async (t) => {
+  const wait = fakeTime(t);
+  const { card } = await show(makeHass({ ...alert("on", [SCHOOL], EARTHQUAKE), ...nothingFor("alice") }));
+  await wait(5000);
+  assert.match(placesLine(card), /^Aucun/);
+  card.isConnected = false;
+  card.disconnectedCallback();
+  await settle();
+  await wait(MINUTE);
+  card.isConnected = true;
+  card.connectedCallback();
+  await settle();
+  assert.equal(placesLine(card), "Lieux adaptés : séisme");
+  await wait(5000);
+  assert.match(placesLine(card), /^Aucun/);
+});
+
+test("the line above the map is read aloud when it changes", async () => {
+  const { card } = await show(makeHass());
+  assert.equal(card.shadowRoot.querySelector("#places-line").role, "status");
 });
 
 test("nothing is concluded from people who were not located", async (t) => {

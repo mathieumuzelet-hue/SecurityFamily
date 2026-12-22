@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import json
+import random
 import sys
 from pathlib import Path
 
@@ -165,14 +166,15 @@ def titles(page: Page) -> list[str]:
 
 def check_town(browser) -> None:
     """Which places show, without an alert and during one."""
-    for name, threat, best, line, count in (
-        ("5-no-alert", None, "Station Exemple", "Abris polyvalents", 15),
-        ("7-earthquake", "earthquake", "Parc Exemple", "Lieux adaptés : séisme", 12),
+    for name, threat, best, line, types in (
+        ("5-no-alert", None, "Station Exemple", "Abris polyvalents", 12),
+        ("7-earthquake", "earthquake", "Parc Exemple", "Lieux adaptés : séisme", 9),
     ):
         page, _, errors = open_card(browser, town(threat, best), config={"default_zoom": 14})
-        assert page.locator("#places-line").inner_text() == line
-        shown = titles(page)
-        assert len(shown) == count, shown
+        # The group of places on the right has no room for all its markers.
+        assert page.locator("#places-line").inner_text() == f"{line} · zoomez pour voir plus de lieux"
+        shown = {title.split(" : ")[-1] for title in titles(page)}
+        assert len(shown) == types, shown
         assert ("Bunker" in shown) == (threat is None)
         # The line stays whole, above the map.
         box, map_box = page.locator("#places-line").bounding_box(), page.locator("#map").bounding_box()
@@ -197,6 +199,61 @@ def check_town(browser) -> None:
     assert titles(page) == []
     shot(page, "9-nothing-suited")
     print("ok  places without an alert, for an earthquake, and none suited")
+
+
+def check_dense(browser) -> None:
+    """A big town, with the recommended place 30 m from Alice."""
+    values = town(None, "Station Exemple")
+    alert = values["binary_sensor.alert"]["attributes"]
+    draw = random.Random(1)
+    for i in range(300):
+        kind, _, _, _, usual, _ = draw.choice(PLACES)
+        alert["shelters"].append({
+            "type": kind, "name": f"Lieu Exemple {i}", "source": "osm", "rating": usual, "good_for": ["storm"],
+            "lat": PARIS[0] + draw.gauss(0, 0.009), "lon": PARIS[1] + draw.gauss(0, 0.013),
+        })
+    best = next(s for s in alert["shelters"] if s["name"] == "Station Exemple")
+    best["lat"], best["lon"] = PARIS[0] + 30 / 111_000, PARIS[1]
+    values["sensor.alice_shelter_nearest"]["attributes"].update(latitude=best["lat"], longitude=best["lon"])
+    page, _, errors = open_card(browser, values)
+
+    def check(name: str) -> int:
+        page.wait_for_load_state("networkidle")
+        page.wait_for_timeout(500)
+        shot(page, name)
+        found = page.evaluate("""() => {
+          const box = m => { const r = m.getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width}; };
+          const all = [...card.shadowRoot.querySelectorAll('.shelter-poi-marker')];
+          const star = all.find(m => m.title.startsWith('Lieu recommandé'));
+          const at = box(star), people = [...card.shadowRoot.querySelectorAll('.shelter-person-marker')].map(box);
+          const others = all.filter(m => m !== star).map(box);
+          return {
+            count: all.length,
+            onTop: star.contains(card.shadowRoot.elementFromPoint(at.x, at.y)),
+            gap: Math.min(...people.map(p => Math.hypot(p.x - at.x, p.y - at.y))),
+            overlaps: others.filter((a, i) => [at, ...others.slice(0, i)].some(b =>
+              Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) < (a.w + b.w) / 2 - 2)).length,
+          };
+        }""")
+        assert found["onTop"] and found["gap"] > 33 and not found["overlaps"], found
+        return found["count"]
+
+    first = check("10-dense")
+    assert page.locator("#places-line").inner_text() == "Abris polyvalents · zoomez pour voir plus de lieux"
+    page.locator("[title^='Lieu recommandé']").click()
+    page.wait_for_timeout(500)
+    page.evaluate("card._map.setZoomAround([48.8566, 2.3522], card._map.getZoom() + 2)")
+    page.wait_for_timeout(1000)
+    assert "Station Exemple" in page.locator(".leaflet-popup-content").inner_text()
+    shot(page, "11-dense-popup-after-zoom")
+    page.evaluate("card._map.closePopup()")
+    page.evaluate("card._map.setView([48.8566, 2.3522], card._map.getZoom(), {animate: false})")
+    closer = check("12-dense-closer")
+    assert first < closer, (first, closer)
+    print(f"ok  dense town: {first} markers, then {closer} two levels closer, in", page.evaluate(
+        "(() => { const t = performance.now(); card._arrangeShelters(); return Math.round(performance.now() - t); })()"
+    ), "ms")
+    assert not errors, errors
 
 
 def people_in_view(page: Page) -> int:
@@ -234,6 +291,7 @@ def main() -> None:
         print("ok  Plan IGN, first view, buttons, HTML in names")
 
         check_town(browser)
+        check_dense(browser)
 
         page, _, _ = open_card(browser, states(BERLIN, BERLIN))
         assert "ne couvre que la France" in notice(page)
