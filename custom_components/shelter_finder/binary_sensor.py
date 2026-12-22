@@ -39,6 +39,10 @@ class ShelterAlertBinarySensor(CoordinatorEntity, BinarySensorEntity):
         self._alert_coordinator = alert_coordinator
 
     @property
+    def available(self) -> bool:
+        return True  # an alert does not depend on the shelter list
+
+    @property
     def is_on(self) -> bool:
         return self._alert_coordinator.is_active
 
@@ -59,7 +63,11 @@ class ShelterAlertBinarySensor(CoordinatorEntity, BinarySensorEntity):
             "persons_safe": ac.persons_safe,
             "drill": bool(ac.is_drill),
             "shelters": shelter_list,
-            "shelter_count": len(shelter_list),
+            # None, not 0, while nothing is known.
+            "shelter_count": (
+                len(shelter_list) if shelter_list or self.coordinator.has_list else None
+            ),
+            "shelter_list": self.coordinator.list_status,
         }
 
 

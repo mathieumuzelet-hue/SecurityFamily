@@ -2,6 +2,60 @@
 
 All notable changes to Shelter Finder are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+Simple options (0.6.8). The options are now a menu of four pages in plain
+language, and the integration no longer depends on Overpass to start. Nothing has
+to be done: the saved settings are kept as they are.
+
+### Added
+- The Météo-France key is checked when it is saved. A refused key is reported on
+  the field and nothing is saved; if the service does not answer, the key is
+  saved with a warning.
+- The options menu tells the state of the automatic alerts.
+- Speakers and voices (engines and `tts.*_say` services) are chosen from a list.
+- Names and help texts, in French and English, for every option and choice of
+  the options and of the first setup.
+- `shelter_list` attribute on `binary_sensor.alert`: `searching`, `missing`,
+  `outdated` or `up_to_date`. The map card tells when there is no recent list.
+
+### Changed
+- The integration starts without waiting for Overpass. The saved list is used at
+  once, however old, and the new one is downloaded in the background.
+- A failed download is tried again after 5, 15, 30 and 60 minutes, then every
+  hour, instead of after 24 hours.
+- When Home Assistant starts, the shelter search and the Météo-France alerts
+  begin once it has started: people and phones are not known before.
+- `shelter_count` is empty instead of 0, and the shelter sensors are unavailable,
+  while no list could be downloaded.
+- The options are four independent pages (automatic alerts, phones and speakers,
+  shelter search, advanced settings), each saved on its own, instead of four
+  forms in a row.
+- Distances are entered in kilometers and the volume in percent. They are still
+  stored in meters and from 0 to 1.
+- Two alert levels are offered: orange or red, and red only. `minor` and
+  `moderate` are kept, and shown, on the installs that use them.
+- Météo-France alerts can no longer be turned on without a key.
+- The route server shown is the one really used, whatever mode was saved.
+
+### Fixed
+- Overpass being down no longer keeps the whole integration, alerts included,
+  from starting.
+- The shelter sensors are computed again when the list changes, or when someone
+  is located for the first time, and the list then covers that person.
+- The installation notice no longer says "0 shelters found" before the search is
+  over.
+- An alert no longer postpones the next download by 24 hours, and
+  `refresh_shelters` no longer makes every later update ignore the saved list.
+- An unreadable cache file is no longer taken for an empty list.
+- Options saved while the integration is starting are applied. They were saved
+  but ignored until the next restart.
+- Saving the options no longer drops the settings that the forms do not show.
+- Changing between walking and driving stores the matching public route server at
+  once. A personal server is never replaced by this change.
+- An address typed for a personal route server or Overpass is checked.
+- A clear message when Shelter Finder is already set up.
+
 ## [0.6.7] — 2026-12-22
 
 Alert chain. **Up to version 0.6.6, the alert and drill buttons and the webhook

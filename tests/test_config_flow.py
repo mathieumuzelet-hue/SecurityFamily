@@ -1,308 +1,509 @@
-"""Tests for the multi-step OptionsFlow of Shelter Finder v0.6."""
+# ruff: noqa: F811
+"""The setup and options forms, in a real Home Assistant core."""
 
 from __future__ import annotations
 
-import asyncio
+import json
+import re
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
 
+import aiohttp
 import pytest
-
-from custom_components.shelter_finder.config_flow import ShelterFinderOptionsFlow
-from custom_components.shelter_finder.const import (
-    CONF_ADAPTIVE_RADIUS,
-    CONF_CACHE_TTL,
-    CONF_DEPARTMENT,
-    CONF_METEO_FRANCE_API_KEY,
-    CONF_PROVIDER_AUTO_CANCEL,
-    CONF_PROVIDER_METEO_FRANCE,
-    CONF_PROVIDER_MIN_SEVERITY,
-    CONF_PROVIDER_POLL_INTERVAL,
-    CONF_RE_NOTIFICATION_INTERVAL,
-    CONF_SEARCH_RADIUS,
-)
-from tests.stubs.homeassistant.config_entries import ConfigEntry
-
-
-def _run(coro):
-    return asyncio.get_event_loop().run_until_complete(coro)
-
-
-def _make_flow(data=None, options=None) -> ShelterFinderOptionsFlow:
-    entry = ConfigEntry(data=data or {}, options=options or {})
-    return ShelterFinderOptionsFlow(entry)
-
-
-def test_step_init_renders_sources_and_radius_fields() -> None:
-    flow = _make_flow()
-    result = _run(flow.async_step_init())
-
-    assert result["type"] == "form"
-    assert result["step_id"] == "init"
-    schema_keys = {str(k) for k in result["data_schema"].schema.keys()}
-    for expected in (
-        CONF_SEARCH_RADIUS,
-        CONF_ADAPTIVE_RADIUS,
-        CONF_CACHE_TTL,
-        CONF_PROVIDER_METEO_FRANCE,
-        CONF_PROVIDER_POLL_INTERVAL,
-        CONF_PROVIDER_MIN_SEVERITY,
-        CONF_PROVIDER_AUTO_CANCEL,
-        CONF_METEO_FRANCE_API_KEY,
-        CONF_DEPARTMENT,
-    ):
-        assert expected in schema_keys, f"missing field {expected}"
-
-
-def test_step_init_submit_advances_to_routing() -> None:
-    flow = _make_flow()
-    # Prime the flow so _current() works (it does not need the first form render,
-    # but we call it to mirror real HA behaviour).
-    _run(flow.async_step_init())
-
-    result = _run(flow.async_step_init(user_input={
-        CONF_SEARCH_RADIUS: 3000,
-        CONF_ADAPTIVE_RADIUS: True,
-        CONF_CACHE_TTL: 12,
-        CONF_PROVIDER_METEO_FRANCE: False,
-        CONF_PROVIDER_POLL_INTERVAL: 90,
-        CONF_PROVIDER_MIN_SEVERITY: "moderate",
-        CONF_PROVIDER_AUTO_CANCEL: True,
-    }))
-
-    assert result["type"] == "form"
-    assert result["step_id"] == "routing"
-    # Submitted values must be persisted on the flow for the final create_entry.
-    assert flow._options[CONF_PROVIDER_POLL_INTERVAL] == 90
-
+import voluptuous as vol
+import voluptuous_serialize
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.selector import SelectSelector
 
 from custom_components.shelter_finder.const import (
-    CONF_OSRM_ENABLED,
-    CONF_OSRM_MODE,
-    CONF_OSRM_TRANSPORT_MODE,
-    CONF_OSRM_URL,
+    DOMAIN,
+    OSRM_PUBLIC_URLS,
+    SEVERITY_LEVELS,
 )
+from tests.fakes import FakeResponse, FakeSession, geo, vigilance
+from tests.test_setup_entry import PKG, ha, overpass, setup  # noqa: F401
 
+KEY = "not-a-real-key"
+PAGES = ["alerts", "devices", "search", "advanced"]
+FOLDER = Path(__file__).parents[1] / "custom_components" / DOMAIN
+OWN_OSRM = "http://osrm.local:5000/"
 
-def test_step_routing_renders_all_osrm_fields() -> None:
-    flow = _make_flow()
-    result = _run(flow.async_step_routing())
-
-    assert result["type"] == "form"
-    assert result["step_id"] == "routing"
-    schema_keys = {str(k) for k in result["data_schema"].schema.keys()}
-    for expected in (
-        CONF_OSRM_ENABLED,
-        CONF_OSRM_MODE,
-        CONF_OSRM_URL,
-        CONF_OSRM_TRANSPORT_MODE,
-    ):
-        assert expected in schema_keys, f"missing field {expected}"
-
-
-def test_step_routing_submit_advances_to_notifications() -> None:
-    flow = _make_flow()
-    result = _run(flow.async_step_routing(user_input={
-        CONF_OSRM_ENABLED: True,
-        CONF_OSRM_MODE: "self_hosted",
-        CONF_OSRM_URL: "http://osrm.local:5000",
-        CONF_OSRM_TRANSPORT_MODE: "walking",
-    }))
-
-    assert result["type"] == "form"
-    assert result["step_id"] == "notifications"
-    assert flow._options[CONF_OSRM_ENABLED] is True
-    assert flow._options[CONF_OSRM_MODE] == "self_hosted"
-    assert flow._options[CONF_OSRM_URL] == "http://osrm.local:5000"
-
-
-from custom_components.shelter_finder.const import (
-    CONF_MAX_RE_NOTIFICATIONS,
-    CONF_TTS_ENABLED,
-    CONF_TTS_MEDIA_PLAYERS,
-    CONF_TTS_SERVICE,
-    CONF_TTS_VOLUME,
-)
-
-
-def test_step_notifications_renders_renotif_and_tts_fields() -> None:
-    flow = _make_flow()
-    result = _run(flow.async_step_notifications())
-
-    assert result["type"] == "form"
-    assert result["step_id"] == "notifications"
-    schema_keys = {str(k) for k in result["data_schema"].schema.keys()}
-    for expected in (
-        CONF_RE_NOTIFICATION_INTERVAL,
-        CONF_MAX_RE_NOTIFICATIONS,
-        CONF_TTS_ENABLED,
-        CONF_TTS_SERVICE,
-        CONF_TTS_MEDIA_PLAYERS,
-        CONF_TTS_VOLUME,
-    ):
-        assert expected in schema_keys, f"missing field {expected}"
-
-
-def test_step_notifications_submit_advances_to_advanced() -> None:
-    flow = _make_flow()
-    result = _run(flow.async_step_notifications(user_input={
-        CONF_RE_NOTIFICATION_INTERVAL: 10,
-        CONF_MAX_RE_NOTIFICATIONS: 5,
-        CONF_TTS_ENABLED: True,
-        CONF_TTS_SERVICE: "tts.google_translate_say",
-        CONF_TTS_MEDIA_PLAYERS: ["media_player.living_room", "media_player.kitchen"],
-        CONF_TTS_VOLUME: 70,
-    }))
-
-    assert result["type"] == "form"
-    assert result["step_id"] == "advanced"
-    assert flow._options[CONF_TTS_ENABLED] is True
-    assert flow._options[CONF_TTS_VOLUME] == 70
-    assert flow._options[CONF_TTS_MEDIA_PLAYERS] == [
-        "media_player.living_room",
-        "media_player.kitchen",
-    ]
-
-
-from custom_components.shelter_finder.const import CONF_CUSTOM_OSM_TAGS, CONF_OVERPASS_URL
-
-
-def test_step_advanced_renders_advanced_fields() -> None:
-    flow = _make_flow()
-    result = _run(flow.async_step_advanced())
-
-    assert result["type"] == "form"
-    assert result["step_id"] == "advanced"
-    schema_keys = {str(k) for k in result["data_schema"].schema.keys()}
-    for expected in (CONF_OVERPASS_URL, CONF_CUSTOM_OSM_TAGS):
-        assert expected in schema_keys, f"missing field {expected}"
-
-
-def test_step_advanced_submit_creates_entry_with_all_options() -> None:
-    flow = _make_flow()
-
-    # Walk through all four steps to accumulate options.
-    _run(flow.async_step_init(user_input={
-        CONF_SEARCH_RADIUS: 3000,
-        CONF_ADAPTIVE_RADIUS: False,
-        CONF_CACHE_TTL: 48,
-        CONF_PROVIDER_METEO_FRANCE: True,
-        CONF_PROVIDER_POLL_INTERVAL: 60,
-        CONF_PROVIDER_MIN_SEVERITY: "severe",
-        CONF_PROVIDER_AUTO_CANCEL: True,
-    }))
-    _run(flow.async_step_routing(user_input={
-        CONF_OSRM_ENABLED: True,
-        CONF_OSRM_MODE: "public",
-        CONF_OSRM_URL: "https://router.project-osrm.org",
-        CONF_OSRM_TRANSPORT_MODE: "walking",
-    }))
-    _run(flow.async_step_notifications(user_input={
-        CONF_RE_NOTIFICATION_INTERVAL: 5,
-        CONF_MAX_RE_NOTIFICATIONS: 3,
-        CONF_TTS_ENABLED: False,
-        CONF_TTS_SERVICE: "auto",
-        CONF_TTS_MEDIA_PLAYERS: [],
-        CONF_TTS_VOLUME: 80,
-    }))
-    result = _run(flow.async_step_advanced(user_input={
-        CONF_OVERPASS_URL: "https://overpass.example.org/api/interpreter",
-        CONF_CUSTOM_OSM_TAGS: "amenity=shelter,building=bunker",
-    }))
-
-    assert result["type"] == "create_entry"
-    data = result["data"]
-    # Spot-check one key from each step.
-    assert data[CONF_SEARCH_RADIUS] == 3000
-    assert data[CONF_PROVIDER_METEO_FRANCE] is True
-    assert data[CONF_OSRM_ENABLED] is True
-    assert data[CONF_TTS_VOLUME] == 80
-    assert data[CONF_OVERPASS_URL] == "https://overpass.example.org/api/interpreter"
-    assert data[CONF_CUSTOM_OSM_TAGS] == "amenity=shelter,building=bunker"
-
-
-def test_existing_options_are_used_as_defaults() -> None:
-    existing = {
-        CONF_SEARCH_RADIUS: 4500,
-        CONF_PROVIDER_METEO_FRANCE: True,
-        CONF_OSRM_ENABLED: True,
-        CONF_OSRM_URL: "http://osrm.local:5000",
-        CONF_TTS_ENABLED: True,
-        CONF_TTS_VOLUME: 55,
-        CONF_OVERPASS_URL: "https://overpass.example.org/api/interpreter",
-    }
-    flow = _make_flow(options=existing)
-
-    init_schema = _run(flow.async_step_init())["data_schema"].schema
-    routing_schema = _run(flow.async_step_routing())["data_schema"].schema
-    notif_schema = _run(flow.async_step_notifications())["data_schema"].schema
-    adv_schema = _run(flow.async_step_advanced())["data_schema"].schema
-
-    def _default_for(schema, key):
-        for marker in schema.keys():
-            if str(marker) == key:
-                return marker.default() if callable(marker.default) else marker.default
-        raise KeyError(key)
-
-    assert _default_for(init_schema, CONF_SEARCH_RADIUS) == 4500
-    assert _default_for(init_schema, CONF_PROVIDER_METEO_FRANCE) is True
-    assert _default_for(routing_schema, CONF_OSRM_ENABLED) is True
-    assert _default_for(routing_schema, CONF_OSRM_URL) == "http://osrm.local:5000"
-    assert _default_for(notif_schema, CONF_TTS_ENABLED) is True
-    assert _default_for(notif_schema, CONF_TTS_VOLUME) == 55
-    assert _default_for(adv_schema, CONF_OVERPASS_URL) == "https://overpass.example.org/api/interpreter"
-
-
-# --- v0.6.6: Meteo-France key and department --------------------------------
-
-SOURCES = {
-    CONF_SEARCH_RADIUS: 2000,
-    CONF_ADAPTIVE_RADIUS: True,
-    CONF_CACHE_TTL: 24,
-    CONF_PROVIDER_METEO_FRANCE: True,
-    CONF_PROVIDER_POLL_INTERVAL: 60,
-    CONF_PROVIDER_MIN_SEVERITY: "severe",
-    CONF_PROVIDER_AUTO_CANCEL: True,
+# Every option, with values that the friendlier units could damage.
+SAVED = {
+    "provider_meteo_france": False,
+    "meteo_france_api_key": KEY,
+    "provider_min_severity": "extreme",
+    "provider_auto_cancel": False,
+    "re_notification_interval": 7,
+    "max_re_notifications": 0,
+    "tts_enabled": True,
+    "tts_media_players": ["media_player.gone", "group.speakers"],
+    "tts_volume": 1 / 3,
+    "search_radius": 1234,
+    "adaptive_radius": False,
+    "osrm_enabled": True,
+    "osrm_transport_mode": "driving",
+    "department": "2A",
+    "provider_poll_interval": 91,
+    "cache_ttl": 13,
+    "tts_service": "tts.google_translate_say",
+    "osrm_mode": "self_hosted",
+    "osrm_url": OWN_OSRM,
+    "overpass_url": "https://overpass.example.org/api/interpreter",
+    "custom_osm_tags": "amenity=shelter,building=bunker",
+    "adaptive_radius_max": 9000,  # in no page
+    "from_the_future": None,
 }
 
 
-def test_pasted_key_is_cleaned_and_can_be_very_long() -> None:
-    flow = _make_flow()
-    schema = _run(flow.async_step_init())["data_schema"]
+@pytest.fixture
+def meteo():
+    """The Meteo-France answer to the key check, changeable by the test."""
+    session = FakeSession(DPVigilance=vigilance("2026-07-14_heat_red"))
+    with patch(f"{PKG}.config_flow.async_get_clientsession", return_value=session):
+        yield session
+
+
+def fields(result) -> list[dict[str, Any]]:
+    """The form as sent to the browser."""
+    return json.loads(json.dumps(voluptuous_serialize.convert(
+        result["data_schema"], custom_serializer=cv.custom_serializer,
+    )))
+
+
+def shown(result) -> dict[str, Any]:
+    """What the browser sends back when nothing is touched."""
+    values = {}
+    for field in fields(result):
+        value = field.get("default", (field.get("description") or {}).get("suggested_value"))
+        if value is not None:
+            values[field["name"]] = value
+    return values
+
+
+async def open_page(hass, entry, page: str):
+    menu = await hass.config_entries.options.async_init(entry.entry_id)
+    assert menu["type"] is FlowResultType.MENU
+    assert menu["menu_options"] == PAGES
+    result = await hass.config_entries.options.async_configure(
+        menu["flow_id"], {"next_step_id": page},
+    )
+    assert (result["type"], result["step_id"]) == (FlowResultType.FORM, page)
+    return result
+
+
+async def submit(hass, form, clear: tuple[str, ...] = (), **changes):
+    values = {k: v for k, v in {**shown(form), **changes}.items() if k not in clear}
+    result = await hass.config_entries.options.async_configure(form["flow_id"], values)
+    await hass.async_block_till_done()
+    return result
+
+
+async def edit(hass, entry, page: str, clear: tuple[str, ...] = (), **changes):
+    return await submit(hass, await open_page(hass, entry, page), clear, **changes)
+
+
+# --- every page -------------------------------------------------------------
+
+@pytest.mark.parametrize("page", PAGES)
+@pytest.mark.parametrize("severity", SEVERITY_LEVELS)
+async def test_saving_an_untouched_page_changes_nothing(ha, meteo, page, severity) -> None:
+    saved = {**SAVED, "provider_min_severity": severity}
+    entry = await setup(ha, saved)
+    result = await edit(ha, entry, page)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert dict(entry.options) == saved
+
+
+@pytest.mark.parametrize("page", PAGES)
+async def test_values_outside_of_the_range_do_not_block_the_page(ha, meteo, page) -> None:
+    saved = {
+        **SAVED, "search_radius": 100, "cache_ttl": 500, "provider_poll_interval": 5,
+        "re_notification_interval": 90, "max_re_notifications": 40,
+    }
+    entry = await setup(ha, saved)
+    await edit(ha, entry, page)
+    assert dict(entry.options) == saved
+
+
+@pytest.mark.parametrize("page", PAGES)
+async def test_every_page_works_without_any_option(ha, meteo, page) -> None:
+    entry = await setup(ha)
+    assert (await edit(ha, entry, page))["type"] is FlowResultType.CREATE_ENTRY
+    assert None not in entry.options.values()
+    assert ha.data[DOMAIN][entry.entry_id]["coordinator"].search_radius == 2000
+
+
+async def test_a_page_keeps_what_was_saved_since_it_was_opened(ha) -> None:
+    entry = await setup(ha)
+    form = await open_page(ha, entry, "search")
+    await edit(ha, entry, "devices", max_re_notifications=9)
+    await submit(ha, form, search_radius=3)
+    assert entry.options["max_re_notifications"] == 9
+    assert entry.options["search_radius"] == 3000
+
+
+async def test_saving_clears_the_removed_georisques_source(ha) -> None:
+    entry = await setup(ha, {"provider_georisques": True, "unknown": 1})
+    await edit(ha, entry, "search")
+    assert "provider_georisques" not in entry.options
+    assert entry.options["unknown"] == 1
+
+
+# --- menu -------------------------------------------------------------------
+
+async def status(hass, entry) -> str:
+    menu = await hass.config_entries.options.async_init(entry.entry_id)
+    return menu["description_placeholders"]["status"]
+
+
+@pytest.mark.parametrize(("options", "expected"), [
+    ({}, "désactivées"),
+    ({"meteo_france_api_key": KEY}, "désactivées"),
+    ({"provider_meteo_france": True}, "clé Météo-France absente"),
+    ({"provider_meteo_france": True, "meteo_france_api_key": " "}, "clé Météo-France absente"),
+])
+async def test_menu_tells_the_state_of_the_alerts(ha, options, expected) -> None:
+    ha.config.language = "fr"
+    assert expected in await status(ha, await setup(ha, options))
+
+
+@pytest.mark.parametrize(("answer", "expected"), [
+    (vigilance("2026-07-14_heat_red"), "la dernière vérification a réussi"),
+    (FakeResponse(status=401), "clé refusée"),
+    (FakeResponse(status=500), "en panne"),
+])
+async def test_menu_uses_what_the_source_answered(ha, freezer, answer, expected) -> None:
+    freezer.move_to("2026-07-14T21:30:00Z")
+    ha.config.language = "fr"
+    session = FakeSession(geo=geo("paris"), DPVigilance=answer)
+    with patch(f"{PKG}.async_get_clientsession", return_value=session):
+        entry = await setup(ha, {"provider_meteo_france": True, "meteo_france_api_key": KEY})
+        await ha.async_block_till_done(wait_background_tasks=True)
+        assert expected in await status(ha, entry)
+        # Not running: nothing is known any more.
+        await ha.config_entries.async_unload(entry.entry_id)
+        assert "pas encore de réponse" in await status(ha, entry)
+
+
+# --- automatic alerts ---------------------------------------------------------
+
+async def test_a_good_key_is_checked_cleaned_and_saved(ha, meteo) -> None:
+    entry = await setup(ha, {"cache_ttl": 5})
     key = "x" * 1500
-    user_input = schema({
-        **SOURCES,
-        CONF_METEO_FRANCE_API_KEY: f"  {key[:700]}\r\n {key[700:]} \n",
-        CONF_DEPARTMENT: " 2a",
-    })
-    result = _run(flow.async_step_init(user_input))
-    assert result["step_id"] == "routing"
-    assert flow._options[CONF_METEO_FRANCE_API_KEY] == key
-    assert flow._options[CONF_DEPARTMENT] == "2A"
+    result = await edit(
+        ha, entry, "alerts",
+        provider_meteo_france=True, meteo_france_api_key=f"  {key[:700]}\r\n {key[700:]} \n",
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert dict(entry.options) == {
+        "cache_ttl": 5, "provider_meteo_france": True, "meteo_france_api_key": key,
+        "provider_min_severity": "severe", "provider_auto_cancel": True,
+    }
+    [(_, request)] = meteo.calls
+    assert request["headers"]["apikey"] == key
+    assert request["timeout"].total <= 5
 
 
-def test_blank_key_and_department_are_not_saved() -> None:
-    flow = _make_flow(options={CONF_METEO_FRANCE_API_KEY: "old", CONF_DEPARTMENT: "75"})
-    result = _run(flow.async_step_init({**SOURCES, CONF_METEO_FRANCE_API_KEY: " "}))
-    assert result["step_id"] == "routing"  # Meteo-France without a key is accepted
-    assert CONF_METEO_FRANCE_API_KEY not in flow._options
-    assert CONF_DEPARTMENT not in flow._options
+@pytest.mark.parametrize("code", [401, 403])
+async def test_a_refused_key_is_not_saved_and_stays_in_the_form(ha, meteo, caplog, code) -> None:
+    meteo.answers["DPVigilance"] = FakeResponse(status=code)
+    entry = await setup(ha, {"meteo_france_api_key": "old"})
+    result = await edit(
+        ha, entry, "alerts", provider_meteo_france=True, meteo_france_api_key=KEY,
+        provider_min_severity="extreme", provider_auto_cancel=False,
+    )
+    assert result["errors"] == {"meteo_france_api_key": "api_key_rejected"}
+    assert shown(result) == {
+        "provider_meteo_france": True, "meteo_france_api_key": KEY,
+        "provider_min_severity": "extreme", "provider_auto_cancel": False,
+    }
+    assert dict(entry.options) == {"meteo_france_api_key": "old"}
+    assert KEY not in caplog.text
+
+    # The same form can then be corrected.
+    meteo.answers["DPVigilance"] = vigilance("2026-07-14_heat_red")
+    assert (await submit(ha, result))["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["meteo_france_api_key"] == KEY
 
 
-def test_unknown_department_is_refused_and_the_form_keeps_the_input() -> None:
-    flow = _make_flow()
-    result = _run(flow.async_step_init({
-        **SOURCES, CONF_SEARCH_RADIUS: 3210, CONF_DEPARTMENT: "Paris",
-    }))
-    assert result["step_id"] == "init"
-    assert result["errors"] == {CONF_DEPARTMENT: "invalid_department"}
-    default = next(k for k in result["data_schema"].schema if k == CONF_SEARCH_RADIUS)
-    assert default.default() == 3210
+@pytest.mark.parametrize("answer", [
+    FakeResponse(status=503), FakeResponse(status=429), FakeResponse(text="<html>"),
+    TimeoutError(), aiohttp.ClientError(f"apikey: {KEY}"), OSError(),
+])
+async def test_an_unchecked_key_is_saved_with_a_warning(ha, meteo, caplog, answer) -> None:
+    meteo.answers["DPVigilance"] = answer
+    entry = await setup(ha, {"cache_ttl": 5})
+    result = await edit(
+        ha, entry, "alerts", provider_meteo_france=True, meteo_france_api_key=KEY,
+    )
+    assert (result["type"], result["step_id"]) == (FlowResultType.FORM, "key_unchecked")
+    # Already saved, even if the window is closed now.
+    saved = dict(entry.options)
+    assert saved["meteo_france_api_key"] == KEY
+    assert saved["cache_ttl"] == 5
+    assert (await submit(ha, result))["type"] is FlowResultType.CREATE_ENTRY
+    assert dict(entry.options) == saved
+    assert KEY not in caplog.text
 
 
-def test_saved_key_and_department_are_suggested_not_forced() -> None:
-    flow = _make_flow(options={CONF_METEO_FRANCE_API_KEY: "old", CONF_DEPARTMENT: "75"})
-    schema = _run(flow.async_step_init())["data_schema"]
-    suggested = {str(k): k.description for k in schema.schema if k.description}
-    assert suggested[CONF_METEO_FRANCE_API_KEY] == {"suggested_value": "old"}
-    assert suggested[CONF_DEPARTMENT] == {"suggested_value": "75"}
-    # A cleared field is absent from the submitted data: it must stay absent.
-    assert CONF_METEO_FRANCE_API_KEY not in schema(SOURCES)
+@pytest.mark.parametrize("typed", [None, "", "  \n"])
+async def test_alerts_without_a_key_are_refused(ha, meteo, typed) -> None:
+    entry = await setup(ha, {"meteo_france_api_key": KEY})
+    form = await open_page(ha, entry, "alerts")
+    if typed is None:
+        result = await submit(ha, form, ("meteo_france_api_key",), provider_meteo_france=True)
+    else:
+        result = await submit(
+            ha, form, provider_meteo_france=True, meteo_france_api_key=typed,
+        )
+    assert result["errors"] == {"meteo_france_api_key": "api_key_required"}
+    assert "meteo_france_api_key" not in shown(result)  # the old key does not come back
+    assert dict(entry.options) == {"meteo_france_api_key": KEY}
+    assert not meteo.calls
+
+
+async def test_key_is_erased_and_never_checked_when_alerts_are_off(ha, meteo) -> None:
+    entry = await setup(ha, {"provider_meteo_france": True, "meteo_france_api_key": KEY})
+    await edit(ha, entry, "alerts", ("meteo_france_api_key",), provider_meteo_france=False)
+    assert "meteo_france_api_key" not in entry.options
+    await edit(ha, entry, "alerts", meteo_france_api_key="new")
+    assert entry.options["meteo_france_api_key"] == "new"
+    assert not meteo.calls
+
+
+def choices(result, name: str) -> list[str]:
+    field = next(f for f in fields(result) if f["name"] == name)
+    return field["selector"]["select"]["options"]
+
+
+@pytest.mark.parametrize(("saved", "expected"), [
+    ({}, ["severe", "extreme"]),
+    ({"provider_min_severity": "extreme"}, ["severe", "extreme"]),
+    ({"provider_min_severity": "moderate"}, ["severe", "extreme", "moderate"]),
+    ({"provider_min_severity": "minor"}, ["severe", "extreme", "minor"]),
+])
+async def test_old_severities_are_only_shown_to_those_who_have_them(
+    ha, meteo, saved, expected,
+) -> None:
+    form = await open_page(ha, await setup(ha, saved), "alerts")
+    assert choices(form, "provider_min_severity") == expected
+    # Still there after an error on another field.
+    form = await submit(
+        ha, form, provider_meteo_france=True, provider_min_severity="severe",
+    )
+    assert form["errors"]
+    assert choices(form, "provider_min_severity") == expected
+
+
+# --- phones and speakers --------------------------------------------------------
+
+async def test_volume_is_a_percentage_and_speakers_can_be_emptied(ha) -> None:
+    entry = await setup(ha, SAVED)
+    form = await open_page(ha, entry, "devices")
+    assert shown(form)["tts_volume"] == 33.333333
+    await submit(ha, form, ("tts_media_players",), tts_volume=29, max_re_notifications=4.0)
+    assert entry.options["tts_volume"] == 0.29
+    assert repr(entry.options["max_re_notifications"]) == "4"
+    assert "tts_media_players" not in entry.options
+    await edit(ha, entry, "devices", tts_media_players=["media_player.kitchen"])
+    assert entry.options["tts_media_players"] == ["media_player.kitchen"]
+
+
+# --- shelter search ---------------------------------------------------------------
+
+async def test_distance_is_in_kilometers_and_stored_in_meters(ha) -> None:
+    entry = await setup(ha)
+    form = await open_page(ha, entry, "search")
+    assert shown(form)["search_radius"] == 2
+    await submit(ha, form, search_radius=2.3)
+    assert repr(entry.options["search_radius"]) == "2300"
+    with pytest.raises(InvalidData):
+        await edit(ha, entry, "search", search_radius=0.4)
+
+
+@pytest.mark.parametrize(("url", "expected"), [
+    (None, OSRM_PUBLIC_URLS["driving"]),
+    (OSRM_PUBLIC_URLS["walking"], OSRM_PUBLIC_URLS["driving"]),
+    (OWN_OSRM, OWN_OSRM.rstrip("/")),
+])
+async def test_travel_mode_leads_to_the_right_server(ha, url, expected) -> None:
+    entry = await setup(ha, {"osrm_url": url} if url else {})
+    await edit(ha, entry, "search", osrm_enabled=True, osrm_transport_mode="driving")
+    routing = ha.data[DOMAIN][entry.entry_id]["routing_service"]
+    assert (routing.enabled, routing.url, routing.transport_mode) == (True, expected, "driving")
+    if url == OWN_OSRM:
+        assert entry.options["osrm_url"] == OWN_OSRM
+
+
+# --- advanced -----------------------------------------------------------------------
+
+async def test_emptied_advanced_fields_disappear(ha) -> None:
+    entry = await setup(ha, SAVED)
+    cleared = ("department", "tts_service", "overpass_url", "custom_osm_tags")
+    await edit(ha, entry, "advanced", cleared)
+    assert dict(entry.options) == {k: v for k, v in SAVED.items() if k not in cleared}
+
+
+async def test_department_is_normalized_or_refused(ha) -> None:
+    entry = await setup(ha)
+    form = await edit(ha, entry, "advanced", department="Paris", cache_ttl=48)
+    assert form["errors"] == {"department": "invalid_department"}
+    assert (shown(form)["department"], shown(form)["cache_ttl"]) == ("Paris", 48)
+    assert not entry.options
+    await submit(ha, form, department=" 2a")
+    assert (entry.options["department"], entry.options["cache_ttl"]) == ("2A", 48)
+
+
+async def test_own_route_server_then_back_to_the_public_one(ha) -> None:
+    entry = await setup(ha, {"osrm_transport_mode": "driving"})
+    await edit(ha, entry, "advanced", osrm_mode="self_hosted", osrm_url=f" {OWN_OSRM} ")
+    assert (entry.options["osrm_mode"], entry.options["osrm_url"]) == ("self_hosted", OWN_OSRM)
+    await edit(ha, entry, "advanced", osrm_mode="public")
+    assert entry.options["osrm_mode"] == "public"
+    assert entry.options["osrm_url"] == OSRM_PUBLIC_URLS["driving"]
+
+
+@pytest.mark.parametrize(("changes", "errors"), [
+    ({"osrm_mode": "self_hosted"}, {"osrm_url": "osrm_url_required"}),
+    ({"osrm_mode": "self_hosted", "osrm_url": "osrm.local:5000"}, {"osrm_url": "osrm_url_required"}),
+    ({"osrm_mode": "self_hosted", "osrm_url": "http://[bad"}, {"osrm_url": "osrm_url_required"}),
+    ({"osrm_mode": "self_hosted", "osrm_url": OSRM_PUBLIC_URLS["walking"]},
+     {"osrm_url": "osrm_url_required"}),
+    ({"osrm_mode": "public", "osrm_url": OWN_OSRM}, {"osrm_url": "osrm_url_unused"}),
+    ({"overpass_url": "overpass"}, {"overpass_url": "invalid_url"}),
+])
+async def test_wrong_addresses_are_refused(ha, changes, errors) -> None:
+    entry = await setup(ha)
+    form = await edit(ha, entry, "advanced", **changes)
+    assert form["errors"] == errors
+    assert {k: shown(form).get(k) for k in changes} == changes
+    assert not entry.options
+
+
+@pytest.mark.parametrize(("mode", "url", "expected"), [
+    ("public", OWN_OSRM, "self_hosted"),
+    ("self_hosted", OSRM_PUBLIC_URLS["walking"], "public"),
+])
+async def test_the_route_server_really_used_is_shown(ha, mode, url, expected) -> None:
+    entry = await setup(ha, {"osrm_mode": mode, "osrm_url": url})
+    await edit(ha, entry, "advanced")
+    assert (entry.options["osrm_mode"], entry.options["osrm_url"]) == (expected, url)
+
+
+async def test_voices_are_listed_by_name(ha) -> None:
+    ha.states.async_set("tts.piper", "idle", {"friendly_name": "Piper"})
+    for service in ("google_translate_say", "speak", "clear_cache"):
+        ha.services.async_register("tts", service, lambda call: None)
+    entry = await setup(ha, {"tts_service": "cloud_say"})
+    form = await open_page(ha, entry, "advanced")
+    assert choices(form, "tts_service") == [
+        {"value": "auto", "label": "auto"},  # translated by the frontend
+        {"value": "tts.piper", "label": "Piper"},
+        {"value": "tts.google_translate_say", "label": "tts.google_translate_say"},
+        {"value": "cloud_say", "label": "cloud_say"},  # saved, but gone
+    ]
+    await submit(ha, form, tts_service="tts.piper")
+    assert entry.options["tts_service"] == "tts.piper"
+
+
+# --- first setup ----------------------------------------------------------------------
+
+async def test_first_setup(ha) -> None:
+    ha.states.async_set("person.alice", "home")
+    flow = ha.config_entries.flow
+    user = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert shown(user) == {"persons": ["person.alice"], "search_radius": 2, "language": "fr"}
+    threats = await flow.async_configure(user["flow_id"], {**shown(user), "search_radius": 1.5})
+    result = await flow.async_configure(threats["flow_id"], shown(threats))
+    await ha.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"]["persons"] == ["person.alice"]
+    assert repr(result["data"]["search_radius"]) == "1500"
+    assert result["data"]["default_travel_mode"] == "walking"
+    assert result["data"]["webhook_id"].startswith("sf_")
+
+
+# --- texts ------------------------------------------------------------------------------
+
+FILES = ["strings.json", "translations/en.json", "translations/fr.json"]
+
+
+def load(name: str) -> dict[str, Any]:
+    return json.loads((FOLDER / name).read_text(encoding="utf-8"))
+
+
+def flat(texts: Any, path: str = "") -> dict[str, str]:
+    if isinstance(texts, str):
+        return {path: texts}
+    return {k: v for key, sub in texts.items() for k, v in flat(sub, f"{path}.{key}").items()}
+
+
+def placeholders(text: str) -> set[str]:
+    return set(re.findall(r"{(\w+)}", text))
+
+
+async def all_forms(hass) -> dict[str, list[Any]]:
+    """Every form, shown with the options that reveal every choice."""
+    flow = hass.config_entries.flow
+    user = await flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    config = [user, await flow.async_configure(user["flow_id"], shown(user))]
+    options = []
+    for severity in SEVERITY_LEVELS:
+        entry = await setup(hass, {"provider_min_severity": severity})
+        options += [await open_page(hass, entry, page) for page in PAGES]
+    session = FakeSession(DPVigilance=TimeoutError())
+    with patch(f"{PKG}.config_flow.async_get_clientsession", return_value=session):
+        options.append(await edit(
+            hass, entry, "alerts", provider_meteo_france=True, meteo_france_api_key=KEY,
+        ))
+    return {"config": config, "options": options}
+
+
+@pytest.mark.parametrize("name", FILES)
+async def test_every_form_text_exists(ha, name) -> None:
+    texts = load(name)
+    used: dict[str, set[str]] = {}
+    for kind, results in (await all_forms(ha)).items():
+        steps = {result["step_id"]: result for result in results}
+        assert set(texts[kind]["step"]) == set(steps) | ({"init"} if kind == "options" else set())
+        for result in results:
+            step = texts[kind]["step"][result["step_id"]]
+            assert step["title"] and step["description"]
+            names = {field["name"] for field in fields(result)}
+            assert set(step.get("data", {})) == set(step.get("data_description", {})) == names
+            given = set(result["description_placeholders"] or {})
+            assert set().union(*map(placeholders, flat(step).values())) <= given
+            for selector in result["data_schema"].schema.values():
+                assert not isinstance(selector, (vol.In, type))  # would show raw values
+                if isinstance(selector, SelectSelector):
+                    # With free text, the frontend (seen in 2026.2) shows the raw
+                    # value of the current choice, whatever its label.
+                    assert not selector.config["custom_value"]
+                    used.setdefault(selector.config["translation_key"], set()).update(
+                        o for o in selector.config["options"] if isinstance(o, str)
+                    )
+    used["tts_service"].add("auto")
+    assert {key: set(s["options"]) for key, s in texts["selector"].items()} == used
+
+    menu = texts["options"]["step"]["init"]
+    assert set(menu["menu_options"]) == set(menu["menu_option_descriptions"]) == set(PAGES)
+    assert placeholders(menu["description"]) == {"status"}
+    source = (FOLDER / "config_flow.py").read_text(encoding="utf-8")
+    assert set(texts["options"]["error"]) == set(re.findall(r'errors\[\w+\] = "(\w+)"', source))
+    assert set(texts["common"]) == set(re.findall(r'return "(alerts_\w+)"', source))
+
+
+def test_languages_have_the_same_texts() -> None:
+    strings, english, french = (flat(load(name)) for name in FILES)
+    assert strings == english
+    assert set(french) == set(english)
+    for path, text in french.items():
+        assert text.strip()
+        assert placeholders(text) == placeholders(english[path]), path
+        for value in (text, english[path]):
+            assert "http://" not in value and "https://" not in value  # refused by hassfest
+            assert "'{" not in value and "<" not in value  # special for the frontend

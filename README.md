@@ -42,6 +42,13 @@ Alerts can be fired manually, via an external webhook, or automatically by the M
 
 ## Version highlights
 
+### v0.6.8
+
+- **Options plus simples** : un menu de quatre pages enregistrées séparément, avec des libellés clairs, en français et en anglais.
+- **Clé Météo-France vérifiée** dès l'enregistrement : une clé refusée est signalée tout de suite.
+- **Démarrage sans attendre la liste des abris** : si les serveurs Overpass sont lents ou en panne, les alertes fonctionnent quand même et la liste arrive plus tard.
+- _Simpler options: a menu of four pages saved separately, plain wording, and a Météo-France key checked when saved. The integration starts, and alerts work, even when Overpass is down._
+
 ### v0.6.7
 
 - **Chaîne d'alerte réparée** : service, boutons, webhook et Météo-France envoient tous les notifications et l'annonce vocale.
@@ -122,19 +129,21 @@ Redémarrer HA, puis ajouter l'intégration via Paramètres.
 
 ### Install initial (2 étapes)
 
-1. **Personnes & Rayon** — sélectionner les entités `person.*` à suivre, fixer le rayon de recherche (m)
+1. **Personnes & Rayon** — sélectionner les entités `person.*` à suivre, fixer la distance de recherche (km)
 2. **Menaces** — cocher les types de menaces à activer, choisir le mode de transport par défaut
 
-### Options (reconfigurable, 4 pages — v0.6)
+### Options
+
+**Paramètres → Appareils & services → Shelter Finder → Configurer** ouvre un menu. Sa première ligne donne l'état des alertes automatiques. Chaque page s'enregistre séparément, sans toucher aux autres.
 
 | Page | Contenu |
 |---|---|
-| **Sources & Rayon** | Rayon adaptatif, URL Overpass, TTL cache, **alertes Météo-France** (clé d'API, département), intervalle de polling (30–300s), sévérité minimum, auto-annulation |
-| **Routage** | Activer OSRM, serveur public / self-hosted, mode piéton / voiture |
-| **Notifications** | Délai et nombre maximum de relances (0 = aucune), **annonces vocales TTS**, service TTS, media_player cibles, volume |
-| **Avancé** | Tags OSM custom, URL Overpass override |
+| **Alertes automatiques** | Alertes Météo-France, clé, vigilance orange ou rouge, fin automatique de l'alerte |
+| **Téléphones et enceintes** | Temps entre deux relances et nombre maximum (0 = aucune), annonces vocales, enceintes, volume |
+| **Recherche d'abris** | Distance (en km), recherche élargie, trajet réel, à pied ou en voiture |
+| **Réglages avancés** | Département, fréquence de vérification (30 à 300 s), conservation de la liste des abris, moteur vocal, serveur d'itinéraires, serveur Overpass, étiquettes OpenStreetMap. Les valeurs par défaut conviennent à presque tous les foyers. |
 
-Les changements d'options s'appliquent aussitôt, sans redémarrage.
+Les changements d'options s'appliquent aussitôt, sans redémarrage. Seule exception : la distance de recherche et les étiquettes OpenStreetMap comptent à partir de la prochaine mise à jour de la liste des abris (toutes les 24 heures par défaut, ou tout de suite avec le service `shelter_finder.refresh_shelters`).
 
 ---
 
@@ -147,7 +156,9 @@ _English version [below](#automatic-alerts-météo-france)._
 1. Créer un compte sur [portail-api.meteofrance.fr](https://portail-api.meteofrance.fr/)
 2. S'abonner à l'API de vigilance (**DPVigilance**)
 3. Générer un jeton de type **API Key** et le copier en entier (environ 1 500 caractères)
-4. Dans Home Assistant : **Shelter Finder → Configurer → première page**, activer les alertes Météo-France et coller la clé
+4. Dans Home Assistant : **Shelter Finder → Configurer → Alertes automatiques**, activer les alertes Météo-France, coller la clé et valider
+
+La clé est vérifiée auprès de Météo-France à l'enregistrement. Si elle est refusée, rien n'est enregistré. Si Météo-France ne répond pas, la clé est enregistrée avec un avertissement et les essais continuent.
 
 La clé a une durée de vie limitée (un an par exemple). Un message apparaît dans **Paramètres → Réparations** 30 jours avant son expiration.
 
@@ -155,13 +166,13 @@ La clé a une durée de vie limitée (un an par exemple). Un message apparaît d
 
 - Couverture : métropole et Corse. L'outre-mer n'est pas pris en charge.
 - Vent, orages, neige-verglas et canicule → menace `storm`. Pluie-inondation et crues → menace `flood`. Grand froid, avalanches et vagues-submersion ne sont pas pris en charge.
-- Gravité minimale : `severe` = vigilance orange (par défaut), `extreme` = rouge, `minor` = jaune.
+- Niveau : vigilance orange ou rouge (par défaut), ou rouge seulement. Les installations réglées avant la v0.6.8 sur la vigilance jaune (`minor`) gardent ce réglage tant qu'il n'est pas changé.
 - Seule la vigilance en vigueur **maintenant** compte, jamais celle annoncée pour plus tard.
 - La carte est téléchargée au plus une fois toutes les 5 minutes.
 
 ### Département et vie privée
 
-Le département est trouvé d'après la position de `zone.home`, **envoyée à [geo.api.gouv.fr](https://geo.api.gouv.fr)** (service public français), une fois par démarrage puis à chaque changement de position. Pour ne rien envoyer, remplir l'option **Département** (`75`, `2A`...).
+Le département est trouvé d'après la position de `zone.home`, **envoyée à [geo.api.gouv.fr](https://geo.api.gouv.fr)** (service public français), une fois par démarrage puis à chaque changement de position. Pour ne rien envoyer, remplir **Département surveillé** (`75`, `2A`...) dans **Réglages avancés**.
 
 ### Savoir si ça marche
 
@@ -169,11 +180,11 @@ Le département est trouvé d'après la position de `zone.home`, **envoyée à [
 
 ## Automatic alerts (Météo-France)
 
-**Get the free key:** create an account on [portail-api.meteofrance.fr](https://portail-api.meteofrance.fr/), subscribe to the vigilance API (**DPVigilance**), generate an **API Key** token and copy all of it (about 1,500 characters). In Home Assistant, open **Shelter Finder → Configure → first page**, turn on the Météo-France alerts and paste the key. Keys expire (after one year for example): a message shows up in **Settings → Repairs** 30 days before.
+**Get the free key:** create an account on [portail-api.meteofrance.fr](https://portail-api.meteofrance.fr/), subscribe to the vigilance API (**DPVigilance**), generate an **API Key** token and copy all of it (about 1,500 characters). In Home Assistant, open **Shelter Finder → Configure → Automatic alerts**, turn on the Météo-France alerts and paste the key. It is checked when you save: a refused key is not saved; if Météo-France does not answer, the key is saved with a warning. Keys expire (after one year for example): a message shows up in **Settings → Repairs** 30 days before.
 
-**What raises an alert:** mainland France and Corsica only. Wind, thunderstorms, snow/ice and heat waves raise a `storm`; rain and river floods raise a `flood`. Extreme cold, avalanches and coastal flooding are not supported. The default minimum severity is `severe` (orange); `extreme` is red. Only warnings in force **now** count, never those announced for later. The map is downloaded at most every 5 minutes.
+**What raises an alert:** mainland France and Corsica only. Wind, thunderstorms, snow/ice and heat waves raise a `storm`; rain and river floods raise a `flood`. Extreme cold, avalanches and coastal flooding are not supported. The alert is raised from an orange warning (default), or for red only. Only warnings in force **now** count, never those announced for later. The map is downloaded at most every 5 minutes.
 
-**Department and privacy:** the department is found from the position of `zone.home`, which is **sent to [geo.api.gouv.fr](https://geo.api.gouv.fr)** (French public service) once per start and whenever it changes. Fill in the **Department** option (`75`, `2A`...) to send nothing.
+**Department and privacy:** the department is found from the position of `zone.home`, which is **sent to [geo.api.gouv.fr](https://geo.api.gouv.fr)** (French public service) once per start and whenever it changes. Fill in **Department to watch** (`75`, `2A`...) in **Advanced settings** to send nothing.
 
 **Is it working?** `binary_sensor.alert_source_problem` is `off` when the source answers, `on` when it fails and `unknown` when no source is enabled. Its attributes give the department, the last success and the last error. A message also shows up in **Repairs** after 3 failures in a row, or at once if the key is missing or refused. An active alert is kept during an outage.
 
@@ -264,6 +275,14 @@ Le `binary_sensor.alert` expose :
 - `drill` — `true` si mode exercice (v0.6)
 - `persons_total` — liste des personnes suivies (v0.6.7)
 - `persons_safe` — liste des personnes ayant confirmé être en sécurité
+- `shelter_count` — nombre d'abris connus, vide tant qu'aucune liste n'a pu être téléchargée (v0.6.8)
+- `shelter_list` — état de la liste des abris (v0.6.8) : `searching` (premier téléchargement en cours), `missing` (échec, aucune liste), `outdated` (ancienne liste, en attente de mise à jour), `up_to_date`
+
+### Quand la liste des abris n'arrive pas
+
+La liste vient de serveurs Overpass publics, parfois lents ou en panne. Shelter Finder démarre sans les attendre : boutons, notifications et vigilance Météo-France fonctionnent, et une alerte prévient tout le monde même sans abri à proposer. La dernière liste téléchargée, même ancienne, sert en attendant. S'il n'y en a aucune, les capteurs d'abri sont `unavailable` et la carte l'indique.
+
+Après un échec, un nouvel essai a lieu au bout de 5, 15, 30 puis 60 minutes, puis toutes les heures. Au démarrage de Home Assistant, la recherche et les alertes automatiques commencent une fois le démarrage terminé, quand la position des personnes et les téléphones sont connus.
 
 ### Truc rapide pour tout lister
 
@@ -475,7 +494,7 @@ curl -X POST https://ton-ha/api/webhook/sf_xxxx \
 
 ### 8. Annonce TTS personnalisée sur enceinte (v0.6)
 
-Par défaut, Shelter Finder annonce automatiquement l'alerte sur les media_player configurés (Options → Notifications). Pour une annonce additionnelle :
+Par défaut, Shelter Finder annonce automatiquement l'alerte sur les media_player configurés (Options → Téléphones et enceintes). Pour une annonce additionnelle :
 
 ```yaml
 automation:

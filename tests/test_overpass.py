@@ -7,7 +7,6 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from custom_components.shelter_finder import overpass
 from custom_components.shelter_finder.cache import ShelterCache
@@ -171,8 +170,8 @@ async def test_error_answer_is_not_cached(tmp_path) -> None:
             persons=["person.alice"], search_radius=2000,
         )
     coordinator.hass = hass
-    with pytest.raises(UpdateFailed):
-        await coordinator._async_update_data()
+    assert await coordinator._async_update_data() == []
+    assert coordinator.list_status == "missing"
     assert cache.is_valid() is False
 
 

@@ -48,15 +48,16 @@ class ShelterCache:
             _LOGGER.warning("Cache file corrupted, returning empty")
             return []
 
-    def load_stale(self) -> list[dict[str, Any]]:
-        """Load cache data regardless of TTL."""
+    def load_stale(self) -> list[dict[str, Any]] | None:
+        """Load cache data regardless of TTL, None if there is none."""
         if not self._cache_file.exists():
-            return []
+            return None
         try:
             data = json.loads(self._cache_file.read_text(encoding="utf-8"))
-            return data if isinstance(data, list) else []
-        except (json.JSONDecodeError, OSError):
-            return []
+        except (ValueError, OSError):
+            _LOGGER.warning("Cache file unreadable, ignoring it")
+            return None
+        return data if isinstance(data, list) else None
 
     def save_pois(self, pois: list[dict[str, Any]]) -> None:
         self._storage_dir.mkdir(parents=True, exist_ok=True)

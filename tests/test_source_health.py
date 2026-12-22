@@ -150,7 +150,7 @@ def test_every_text_is_translated(name) -> None:
     }
     assert set(texts["issues"]) == keys
     assert all({"title", "description"} == set(issue) for issue in texts["issues"].values())
-    assert "invalid_department" in texts["options"]["error"]
-    fields = texts["options"]["step"]["init"]["data"]
-    assert {"provider_meteo_france", "meteo_france_api_key", "department"} <= set(fields)
+    fields = [
+        field for step in texts["options"]["step"].values() for field in step.get("data", {})
+    ]
     assert "provider_georisques" not in fields

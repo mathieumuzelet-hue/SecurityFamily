@@ -12,9 +12,10 @@ import voluptuous as vol
 from homeassistant.components import webhook as ha_webhook
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.start import async_at_started
 
 from .alert_coordinator import AlertCoordinator
 from .alert_dispatcher import AlertDispatcher
@@ -69,7 +70,7 @@ from .const import (
     SHELTER_TYPES,
     THREAT_TYPES,
 )
-from .coordinator import ShelterUpdateCoordinator
+from .coordinator import ListStatus, ShelterUpdateCoordinator
 from .department import DepartmentResolver
 from .overpass import OverpassClient
 from .routing import RoutingService, is_public_osrm_url, resolve_osrm_url
@@ -164,12 +165,62 @@ def _correct_public_osrm_url(hass: HomeAssistant, entry: ConfigEntry) -> None:
         )
 
 
+def _show_onboarding(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    coordinator: ShelterUpdateCoordinator,
+    webhook_id: str,
+) -> None:
+    """Tell what is set up, and keep it true until there is a shelter list."""
+    from homeassistant.components.persistent_notification import async_create as pn_create
+
+    shown: ListStatus | None = None
+
+    @callback
+    def _show() -> None:
+        nonlocal shown
+        if coordinator.list_status == shown or shown == ListStatus.UP_TO_DATE:
+            return
+        shown = coordinator.list_status
+        if coordinator.has_list:
+            shelters = (
+                f"{len(coordinator.data)} shelter(s) found within {coordinator.search_radius}m"
+            )
+        elif shown == ListStatus.MISSING:
+            shelters = (
+                "The shelter list could not be downloaded yet, new tries are automatic. "
+                "Alerts work, without a shelter to go to"
+            )
+        else:
+            shelters = "Shelters are still being searched"
+        pn_create(
+            hass,
+            (
+                f"Shelter Finder installed!\n\n"
+                f"- {len(coordinator.persons)} person(s) tracked\n"
+                f"- {shelters}\n"
+                f"- Webhook: `/api/webhook/{webhook_id}`\n\n"
+                f"Add the map card: Edit dashboard > + > Shelter Finder Map\n"
+                f"Test: Services > shelter_finder.trigger_alert"
+            ),
+            title="Shelter Finder",
+            notification_id=f"{DOMAIN}_onboarding",
+        )
+
+    _show()
+    entry.async_on_unload(coordinator.async_add_listener(_show))
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Shelter Finder from a config entry."""
     hass.data.setdefault(DOMAIN, {})
     await _register_frontend(hass)
 
+    # Before listening: this change must not cause a reload.
     _correct_public_osrm_url(hass, entry)
+    # Before reading the options: any later change, even while the setup is
+    # still running, reloads the entry once the setup is over.
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     config = {**entry.data, **entry.options}
     persons = config.get(CONF_PERSONS, [])
     search_radius = config.get(CONF_SEARCH_RADIUS, DEFAULT_RADIUS)
@@ -233,8 +284,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         adaptive_radius_max=adaptive_radius_max,
     )
 
-    # First refresh — populates coordinator.data and sets up auto-polling
-    await coordinator.async_config_entry_first_refresh()
+    # The download comes last, in the background: Overpass is often slow or
+    # down, and the alerts work without the list.
+    await coordinator.async_load_saved()
 
     alert_coordinator = AlertCoordinator(
         hass=hass,
@@ -288,26 +340,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     if provider_manager is not None:
-        await provider_manager.async_start()
-    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+        # Once started: before that, an alert would find neither the phones nor
+        # the position of the people.
+        async def _start_alerts(_hass: HomeAssistant) -> None:
+            await provider_manager.async_start()
 
-    # Onboarding notification
-    shelter_count = len(coordinator.data) if coordinator.data else 0
-    person_count = len(persons)
-    from homeassistant.components.persistent_notification import async_create as pn_create
-    pn_create(
-        hass,
-        (
-            f"Shelter Finder installed!\n\n"
-            f"- {person_count} person(s) tracked\n"
-            f"- {shelter_count} shelter(s) found within {search_radius}m\n"
-            f"- Webhook: `/api/webhook/{webhook_id}`\n\n"
-            f"Add the map card: Edit dashboard > + > Shelter Finder Map\n"
-            f"Test: Services > shelter_finder.trigger_alert"
-        ),
-        title="Shelter Finder",
-        notification_id=f"{DOMAIN}_onboarding",
-    )
+        entry.async_on_unload(async_at_started(hass, _start_alerts))
+
+    _show_onboarding(hass, entry, coordinator, webhook_id)
+    coordinator.async_start(entry)
 
     return True
 

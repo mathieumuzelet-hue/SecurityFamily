@@ -28,6 +28,7 @@ class SourceStatus:
     last_success: datetime | None = None
     last_error: str | None = None
     last_error_at: datetime | None = None
+    last_issue_key: str | None = None  # kind of the last error
     department: str | None = None
 
 
@@ -73,6 +74,7 @@ class SourceHealth:
             str(err) if isinstance(err, ProviderError) else type(err).__name__
         )
         status.last_error_at = datetime.now(timezone.utc)
+        status.last_issue_key = getattr(err, "issue_key", ProviderError.issue_key)
         _LOGGER.log(
             logging.WARNING if status.consecutive_failures == 1 else logging.DEBUG,
             "Alert source %s failed: %s", source, status.last_error,
@@ -83,7 +85,7 @@ class SourceHealth:
         ):
             self._create_issue(
                 f"alert_source_{source}",
-                getattr(err, "issue_key", ProviderError.issue_key),
+                status.last_issue_key,
                 ir.IssueSeverity.ERROR,
                 {"error": status.last_error, "portal_url": METEO_FRANCE_PORTAL_URL},
             )

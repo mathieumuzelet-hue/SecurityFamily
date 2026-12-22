@@ -25,6 +25,8 @@ METEO_FRANCE_URL = (
     "https://public-api.meteofrance.fr/public/DPVigilance/v1/cartevigilance/encours"
 )
 HTTP_TIMEOUT_SECONDS = 10
+# The user is waiting in front of the options form.
+KEY_CHECK_TIMEOUT_SECONDS = 5
 
 # The map weighs ~200 KB and changes a few times a day. The margin keeps a
 # 5-minute polling from skipping every other download because of timer jitter.
@@ -141,6 +143,36 @@ def _alerts_in_force(payload: Any, department: str, now: datetime) -> list[GouvA
     return list(alerts.values())
 
 
+async def _async_download_map(session: Any, api_key: str, timeout: float) -> Any:
+    """Download the vigilance map. Raises ProviderError without a usable answer.
+
+    Only exception types and HTTP codes are reported: aiohttp errors may carry
+    the request headers, hence the key.
+    """
+    try:
+        async with session.get(
+            METEO_FRANCE_URL,
+            headers={"apikey": api_key, "User-Agent": USER_AGENT},
+            timeout=aiohttp.ClientTimeout(total=timeout),
+        ) as resp:
+            if resp.status in (401, 403):
+                raise ApiKeyRejectedError("Meteo-France refused the API key")
+            if resp.status != 200:
+                raise ProviderError(f"Meteo-France: HTTP {resp.status}")
+            return await resp.json(content_type=None)
+    except (aiohttp.ClientError, TimeoutError, OSError, ValueError) as err:
+        raise ProviderError(f"Meteo-France: {type(err).__name__}") from None
+
+
+async def async_check_api_key(session: Any, api_key: str) -> None:
+    """Try the key with a real call.
+
+    Raises ApiKeyRejectedError if it is refused, any other ProviderError if the
+    service gave no usable answer: the key may then be good or not.
+    """
+    await _async_download_map(session, api_key, KEY_CHECK_TIMEOUT_SECONDS)
+
+
 class MeteoFranceProvider(AlertProvider):
     """Vigilance map of the official Meteo-France API."""
 
@@ -192,22 +224,13 @@ class MeteoFranceProvider(AlertProvider):
             raise ApiKeyRejectedError("Meteo-France refused the API key")
 
         started_at = self._utcnow()
-        # Only exception types and HTTP codes are reported: aiohttp errors may
-        # carry the request headers, hence the key.
         try:
-            async with self._session.get(
-                METEO_FRANCE_URL,
-                headers={"apikey": self._api_key, "User-Agent": USER_AGENT},
-                timeout=aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS),
-            ) as resp:
-                if resp.status in (401, 403):
-                    self._rejected_at = started_at
-                    raise ApiKeyRejectedError("Meteo-France refused the API key")
-                if resp.status != 200:
-                    raise ProviderError(f"Meteo-France: HTTP {resp.status}")
-                payload = await resp.json(content_type=None)
-        except (aiohttp.ClientError, TimeoutError, OSError, ValueError) as err:
-            raise ProviderError(f"Meteo-France: {type(err).__name__}") from None
+            payload = await _async_download_map(
+                self._session, self._api_key, HTTP_TIMEOUT_SECONDS,
+            )
+        except ApiKeyRejectedError:
+            self._rejected_at = started_at
+            raise
         self._payload = payload
         self.last_contact = started_at
         return payload

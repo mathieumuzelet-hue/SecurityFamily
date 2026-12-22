@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import timedelta
+from enum import StrEnum
 from typing import Any
 
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .cache import ShelterCache
@@ -14,6 +19,20 @@ from .overpass import OverpassClient
 from .shelter_logic import compute_adaptive_radii, merge_shelters_and_pois
 
 _LOGGER = logging.getLogger(__name__)
+
+UPDATE_INTERVAL = timedelta(hours=24)
+# After a failure; the last delay is repeated. The public servers are shared
+# and often overloaded, and each try may call three of them.
+RETRY_DELAYS = [timedelta(minutes=minutes) for minutes in (5, 15, 30, 60)]
+
+
+class ListStatus(StrEnum):
+    """What is known about the list of shelters."""
+
+    SEARCHING = "searching"  # no list yet, first download not over
+    MISSING = "missing"  # no list, the download failed
+    OUTDATED = "outdated"  # an old list, being downloaded again
+    UP_TO_DATE = "up_to_date"
 
 
 class ShelterUpdateCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
@@ -33,7 +52,7 @@ class ShelterUpdateCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             hass,
             _LOGGER,
             name="shelter_finder",
-            update_interval=timedelta(hours=24),
+            update_interval=UPDATE_INTERVAL,
         )
         self.cache = cache
         self.overpass_client = overpass_client
@@ -42,42 +61,126 @@ class ShelterUpdateCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         self.adaptive_radius = adaptive_radius
         self.adaptive_radius_max = adaptive_radius_max
 
-    async def _async_update_data(self) -> list[dict[str, Any]]:
-        """Fetch shelter data from cache or Overpass."""
-        try:
-            cache_valid = await self.hass.async_add_executor_job(self.cache.is_valid)
-            if cache_valid:
-                shelters = await self.hass.async_add_executor_job(self.cache.load)
-                _LOGGER.debug("Using cached shelter data (%d shelters)", len(shelters))
-            else:
-                shelters = await self._fetch_from_overpass()
+        self.list_status = ListStatus.SEARCHING
+        self._failures = 0
+        # Download even if the cache is still valid; kept until it succeeds.
+        self._force = False
+        self._lock = asyncio.Lock()
+        # People without a position at the last update, and whether the list
+        # was then downloaded without them.
+        self._unlocated: set[str] = set()
+        self._downloaded = False
 
-            pois = await self.hass.async_add_executor_job(self.cache.load_pois)
-            return merge_shelters_and_pois(shelters, pois)
-        except Exception as err:
-            raise UpdateFailed(f"Failed to update shelter data: {err}") from err
+    @property
+    def has_list(self) -> bool:
+        """False when the absence of shelters means nothing."""
+        return self.list_status not in (ListStatus.SEARCHING, ListStatus.MISSING)
+
+    async def async_load_saved(self) -> None:
+        """Use the saved list at once, however old. No network."""
+        saved, pois, valid = await self.hass.async_add_executor_job(self._read_files)
+        if saved is not None:
+            self.list_status = ListStatus.UP_TO_DATE if valid else ListStatus.OUTDATED
+        self.data = merge_shelters_and_pois(saved or [], pois)
+
+    def _read_files(self) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]], bool]:
+        return self.cache.load_stale(), self.cache.load_pois(), self.cache.is_valid()
+
+    @callback
+    def async_start(self, entry: ConfigEntry) -> None:
+        """Update the list in the background, until the entry is unloaded.
+
+        Not before Home Assistant has started: the position of the people is
+        only known then.
+        """
+        @callback
+        def _update(_hass: HomeAssistant | None = None) -> None:
+            entry.async_create_background_task(
+                self.hass, self.async_refresh(), "shelter_finder shelter list",
+            )
+
+        @callback
+        def _person_changed(event: Event) -> None:
+            person_id = event.data["entity_id"]
+            if person_id not in self._unlocated or self._position(person_id) is None:
+                return
+            self._unlocated.discard(person_id)
+            if self._downloaded:
+                self._force = True
+                _update()
+            else:
+                # Same list (or no server), but a new distance to compute.
+                self.data = list(self.data)
+                self.async_update_listeners()
+
+        entry.async_on_unload(
+            async_track_state_change_event(self.hass, self.persons, _person_changed)
+        )
+        entry.async_on_unload(async_at_started(self.hass, _update))
+
+    async def _async_update_data(self) -> list[dict[str, Any]]:
+        """Return the shelters, downloaded if needed, and the user's places.
+
+        A failed download is not an error here: the alerts do without the list.
+        `list_status` tells about it, and the next try comes sooner.
+        """
+        async with self._lock:
+            self._unlocated = {p for p in self.persons if self._position(p) is None}
+            self._downloaded = False
+            saved, _, valid = await self.hass.async_add_executor_job(self._read_files)
+            if saved is None or not valid or self._force:
+                try:
+                    saved = await self._fetch_from_overpass()
+                except Exception as err:  # noqa: BLE001 - whatever the server sent
+                    delay = RETRY_DELAYS[min(self._failures, len(RETRY_DELAYS) - 1)]
+                    self._failures += 1
+                    self.update_interval = delay
+                    self.list_status = (
+                        ListStatus.MISSING if saved is None else ListStatus.OUTDATED
+                    )
+                    _LOGGER.warning(
+                        "Shelter list not updated (%s), %s; next try in %d min",
+                        err or type(err).__name__,
+                        "no list yet" if saved is None else "keeping the previous one",
+                        delay.total_seconds() / 60,
+                    )
+                    return await self._with_pois(saved or [])
+                self._force = False
+                self._downloaded = True
+            self._failures = 0
+            self.update_interval = UPDATE_INTERVAL
+            self.list_status = ListStatus.UP_TO_DATE
+            return await self._with_pois(saved)
+
+    async def _with_pois(self, shelters: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        pois = await self.hass.async_add_executor_job(self.cache.load_pois)
+        return merge_shelters_and_pois(shelters, pois)
+
+    def _position(self, person_id: str) -> tuple[float, float] | None:
+        state = self.hass.states.get(person_id)
+        if state is None:
+            return None
+        lat, lon = state.attributes.get("latitude"), state.attributes.get("longitude")
+        return None if lat is None or lon is None else (float(lat), float(lon))
 
     def _collect_person_positions(self) -> list[tuple[str, float, float]]:
         """Return (person_id, lat, lon) for each person that has a known location."""
         positions: list[tuple[str, float, float]] = []
         for person_id in self.persons:
-            state = self.hass.states.get(person_id)
-            if state is None:
-                _LOGGER.debug("Person %s has no state, skipping", person_id)
-                continue
-            lat = state.attributes.get("latitude")
-            lon = state.attributes.get("longitude")
-            if lat is None or lon is None:
+            position = self._position(person_id)
+            if position is None:
                 _LOGGER.debug("Person %s has no location, skipping", person_id)
                 continue
-            positions.append((person_id, float(lat), float(lon)))
+            positions.append((person_id, *position))
         return positions
 
     async def _fetch_around(
         self, lat: float, lon: float,
     ) -> list[dict[str, Any]]:
         """Run an Overpass query at (lat, lon) with adaptive widening."""
-        shelters = await self.overpass_client.fetch_shelters(lat, lon, self.search_radius)
+        shelters = list(
+            await self.overpass_client.fetch_shelters(lat, lon, self.search_radius)
+        )
 
         if self.adaptive_radius:
             radii = compute_adaptive_radii(
@@ -106,8 +209,7 @@ class ShelterUpdateCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
 
         Runs one Overpass query per person that has a known position, merges
         and deduplicates results. Falls back to ``zone.home`` only if no
-        person has a location. On Overpass failure, returns the stale cache
-        once (not per-person).
+        person has a location. Raises if any of the queries fails.
         """
         positions = self._collect_person_positions()
 
@@ -128,29 +230,23 @@ class ShelterUpdateCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
             )
             positions = [("zone.home", float(home_lat), float(home_lon))]
 
+        merged: dict[Any, dict[str, Any]] = {}
+        for person_id, lat, lon in positions:
+            per_person = await self._fetch_around(lat, lon)
+            _LOGGER.debug(
+                "Overpass returned %d shelters around %s", len(per_person), person_id,
+            )
+            for shelter in per_person:
+                merged.setdefault(self._dedup_key(shelter), shelter)
+
+        shelters = list(merged.values())
         try:
-            merged: dict[Any, dict[str, Any]] = {}
-            for person_id, lat, lon in positions:
-                per_person = await self._fetch_around(lat, lon)
-                _LOGGER.debug(
-                    "Overpass returned %d shelters around %s",
-                    len(per_person), person_id,
-                )
-                for shelter in per_person:
-                    merged.setdefault(self._dedup_key(shelter), shelter)
-
-            shelters = list(merged.values())
             await self.hass.async_add_executor_job(self.cache.save, shelters)
-            return shelters
-
-        except Exception as err:
-            _LOGGER.warning("Overpass fetch failed: %s, trying stale cache", err)
-            stale = await self.hass.async_add_executor_job(self.cache.load_stale)
-            if stale:
-                return stale
-            raise
+        except OSError as err:
+            _LOGGER.warning("Shelter list used but not saved: %s", err)
+        return shelters
 
     async def async_force_refresh(self) -> None:
-        """Invalidate cache and force a fresh Overpass fetch."""
-        self.cache._ttl_seconds = 0
+        """Download the list again, even if the saved one is recent."""
+        self._force = True
         await self.async_refresh()
