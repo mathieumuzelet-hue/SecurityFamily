@@ -338,4 +338,5 @@ async def test_a_failed_download_is_logged_without_any_position(ha, overpass, ca
     await start(ha)
     await settle(ha)
     assert "Shelter list not updated (ValueError)" in caplog.text
-    assert "48.8530" not in caplog.text
+    # Both numbers: one alone may be found in the time of an event.
+    assert "48.8530,2.3499" not in caplog.text
