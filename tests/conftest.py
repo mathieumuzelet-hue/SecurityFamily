@@ -17,7 +17,7 @@ class FakeRoutingService:
     async def async_get_route(self, lat1, lon1, lat2, lon2) -> RouteResult:
         return RouteResult(distance_m=self._d, eta_seconds=self._eta, source="osrm")
 
-    async def async_get_routes_batch(self, person_lat, person_lon, candidates, top_n=10):
+    async def async_get_routes_batch(self, person_lat, person_lon, candidates, urgent=False):
         return {
             c["id"]: RouteResult(distance_m=self._d, eta_seconds=self._eta, source="osrm")
             for c in candidates

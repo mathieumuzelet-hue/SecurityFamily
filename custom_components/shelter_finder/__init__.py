@@ -69,6 +69,7 @@ from .const import (
     PROVIDER_POLL_INTERVAL_MIN,
     SHELTER_TYPES,
     THREAT_TYPES,
+    VERSION,
 )
 from .coordinator import ListStatus, ShelterUpdateCoordinator
 from .department import DepartmentResolver
@@ -102,7 +103,8 @@ async def _register_frontend(hass: HomeAssistant) -> None:
         [StaticPathConfig("/shelter_finder", str(Path(__file__).parent / "www"), False)]
     )
     from homeassistant.components.frontend import add_extra_js_url
-    add_extra_js_url(hass, "/shelter_finder/shelter-map-card.js")
+    # With the version, so that browsers do not keep the card of the previous one.
+    add_extra_js_url(hass, f"/shelter_finder/shelter-map-card.js?v={VERSION}")
     hass.data.setdefault(DOMAIN, {})["_frontend_registered"] = True
 
 
@@ -269,6 +271,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         url=osrm_url,
         transport_mode=transport_mode,
     )
+
+    entry.async_on_unload(routing_service.close)
 
     storage_dir = Path(hass.config.path(".storage"))
     cache = ShelterCache(storage_dir, ttl_hours=cache_ttl)

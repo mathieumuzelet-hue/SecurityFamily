@@ -42,6 +42,13 @@ Alerts can be fired manually, via an external webhook, or automatically by the M
 
 ## Version highlights
 
+### v0.6.9
+
+- **Fond de carte réparé** : celui de Home Assistant (2026.10 ou plus récent), sinon le Plan IGN, ou le fournisseur de votre choix ([détails](#fond-de-carte)).
+- **Itinéraires réels plus sobres** : une seule demande par personne au serveur d'itinéraires, au plus une par seconde vers les serveurs publics, et jamais de position dans le journal.
+- **Vue de départ lisible** : la carte s'ouvre sur vous ou sur le domicile, avec un bouton pour voir chaque personne ou tout le monde.
+- _Repaired map background (Home Assistant's own, else Plan IGN, or your own provider), a readable first view with a button for each person, and far fewer requests to the route server._
+
 ### v0.6.8
 
 - **Options plus simples** : un menu de quatre pages enregistrées séparément, avec des libellés clairs, en français et en anglais.
@@ -264,7 +271,7 @@ L'intégration regroupe toutes ses entités. Ouvre la carte de l'intégration po
 Le sensor `sensor.{person}_shelter_nearest` expose en attributs :
 - `latitude`, `longitude` — coordonnées de l'abri (pour lien navigation)
 - `shelter_type` — `subway`, `bunker`, `civic`, `school`...
-- `distance_m` — distance réelle (OSRM si activé, sinon haversine)
+- `distance_m` — distance réelle (OSRM si activé), sinon à vol d'oiseau. Les deux ne sont jamais comparées entre elles : si le serveur ne répond pas, tout est calculé à vol d'oiseau
 - `eta_minutes` — temps de marche estimé
 - `route_source` — `"osrm"` ou `"haversine"` (v0.6)
 
@@ -306,6 +313,30 @@ show_radius: true
 Affiche : marqueurs personnes (cercles colorés), marqueurs abris (icônes par type), **abri recommandé** avec étoile et halo pulsant, lignes de route pointillées, popups cliquables, **bannière d'alerte rouge** (ou jaune "EXERCICE" en mode drill v0.6).
 
 La ressource JS est enregistrée automatiquement — pas de YAML à éditer.
+
+### Vue de départ
+
+La carte s'ouvre sur la personne connectée à Home Assistant si elle fait partie de la carte, sinon sur le domicile (ou, si personne n'est à proximité, sur la première personne localisée), avec toutes les personnes à moins de 10 km. Au-dessus de la carte, un bouton par personne et un bouton **Tout le monde** mènent aux autres.
+
+### Fond de carte
+
+La carte utilise la première source disponible :
+
+1. **`tile_url`**, si cette option est remplie ;
+2. **Home Assistant 2026.10 ou plus récent** : son fond de carte intégré (OpenStreetMap), dans le monde entier. Les images passent par votre serveur Home Assistant ;
+3. **sinon, le Plan IGN**, gratuit et sans clé, mais **limité à la France**. Ailleurs, un message l'indique au-dessus de la carte. Le navigateur demande les images directement à l'IGN, qui voit donc son adresse IP et la zone affichée.
+
+Pour choisir un autre fournisseur :
+
+```yaml
+type: custom:shelter-map-card
+entities:
+  - person.alice
+tile_url: https://tuiles.example.org/{z}/{x}/{y}.png
+tile_attribution: © Nom du fournisseur
+```
+
+`tile_url` doit contenir `{z}`, `{x}` et `{y}`. `tile_attribution` est la mention demandée par le fournisseur (texte simple). N'indiquez pas `tile.openstreetmap.org` : ce serveur refuse les demandes venant de Home Assistant.
 
 ---
 

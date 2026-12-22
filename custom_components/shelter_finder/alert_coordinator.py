@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone
@@ -14,10 +15,14 @@ from .const import (
     SHELTER_DISTANCE_CUTOFF_WIDEN,
     THREAT_TYPES,
 )
-from .routing import RoutingService, calculate_eta_minutes, haversine_distance
+from .routing import MAX_DESTINATIONS, RouteResult, RoutingService, calculate_eta_minutes, haversine_distance
 from .shelter_logic import rank_shelters
 
 _LOGGER = logging.getLogger(__name__)
+
+# Beyond this, an alert uses straight-line distances. Less than
+# SHELTER_LOOKUP_TIMEOUT_S, which covers the whole search.
+ROUTING_TIMEOUT_S = 2.5
 
 
 class AlertCoordinator:
@@ -172,33 +177,32 @@ class AlertCoordinator:
             return None
         normalized = filtered
 
-        route_source = "haversine"
-        extra_distances: dict[str, float] = {}
-        eta_lookup: dict[str, float] = {}
+        ranked = rank_shelters(normalized, self._threat_type, lat, lon)
+        routes: dict[str, RouteResult] = {}
         if use_routing and self.routing_service is not None:
-            routes = await self.routing_service.async_get_routes_batch(
-                lat, lon, normalized, top_n=10,
+            # A real route is longer than the straight line, so it can only
+            # lower a score: the best shelters are among the first ones.
+            candidates = ranked[:MAX_DESTINATIONS]
+            try:
+                async with asyncio.timeout(ROUTING_TIMEOUT_S):
+                    routes = await self.routing_service.async_get_routes_batch(
+                        lat, lon, candidates, urgent=True,
+                    )
+            except TimeoutError:
+                _LOGGER.warning("Routing is too slow, using straight-line distances")
+        if routes:
+            # Without those that cannot be reached.
+            ranked = rank_shelters(
+                [s for s in candidates if s["id"] in routes], self._threat_type, lat, lon,
+                extra_distances={sid: r.distance_m for sid, r in routes.items()},
             )
-            for sid, r in routes.items():
-                extra_distances[sid] = r.distance_m
-                eta_lookup[sid] = r.eta_seconds
-            if routes and any(r.source == "osrm" for r in routes.values()):
-                route_source = "osrm"
-
-        ranked = rank_shelters(
-            normalized, self._threat_type, lat, lon,
-            extra_distances=extra_distances or None,
-        )
-        if not ranked:
-            return None
         best = dict(ranked[0])
-        best_id = best["id"]
-        eta_seconds = eta_lookup.get(best_id)
-        if eta_seconds is not None:
-            best["eta_minutes"] = round(eta_seconds / 60.0, 1)
+        route = routes.get(best["id"])
+        if route is not None:
+            best["eta_minutes"] = round(route.eta_seconds / 60.0, 1)
         else:
             best["eta_minutes"] = calculate_eta_minutes(best["distance_m"], self.travel_mode)
-        best["route_source"] = route_source
+        best["route_source"] = route.source if route is not None else "haversine"
         return best
 
     def should_re_notify(self, person_entity_id: str) -> bool:
