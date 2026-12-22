@@ -381,7 +381,7 @@ async def test_end_never_overtakes_the_alert(ha, phones, start) -> None:
 async def test_voice_from_a_button_without_any_shelter(ha, phones, start, overpass) -> None:
     overpass.return_value = []
     spoken = []
-    ha.services.async_register("tts", "speak", lambda call: spoken.append(call.data["message"]))
+    ha.services.async_register("tts", "google_translate_say", lambda call: spoken.append(call.data["message"]))
     ha.services.async_register("media_player", "volume_set", lambda call: None)
     await start(tts_enabled=True, tts_media_players=["media_player.a"])
     with patch(f"{PKG}.tts_service.estimate_duration_seconds", return_value=-2):
