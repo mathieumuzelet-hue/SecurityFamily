@@ -15,7 +15,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import async_track_time_interval
 
 from .alert_coordinator import AlertCoordinator
-from .const import DOMAIN
+from .const import DOMAIN, SHELTER_LABELS_FR
 from .coordinator import ShelterUpdateCoordinator
 from .notify_targets import find_notify_services
 from .tts_service import TTSService
@@ -277,10 +277,12 @@ class AlertDispatcher:
         }
         text = f"ALERTE {threat_type.upper()}\n"
         if shelter is None:
-            text += "Aucun abri connu pour votre position.\nSuivez les consignes des autorités."
+            text += "Aucun abri adapté connu pour votre position.\nSuivez les consignes des autorités."
         else:
+            shelter_type = shelter.get("shelter_type", "?")
             text += (
-                f"Abri: {shelter.get('name') or 'sans nom'} ({shelter.get('shelter_type', '?')})\n"
+                f"Abri: {shelter.get('name') or 'sans nom'} "
+                f"({SHELTER_LABELS_FR.get(shelter_type, shelter_type)})\n"
                 f"Distance: {shelter['distance_m']}m - ETA: {shelter.get('eta_minutes', '?')} min\n"
             )
             data["url"] = data["clickAction"] = (

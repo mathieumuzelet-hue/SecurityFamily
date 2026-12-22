@@ -78,7 +78,7 @@ SHELTER_TYPES = [
     "underground_parking",
 ]
 
-# Used to name the places that have none in OpenStreetMap.
+# Shown to the user; also names the places that have none in OpenStreetMap.
 SHELTER_LABELS_FR: dict[str, str] = {
     "subway": "Station de métro",
     "bunker": "Bunker",
@@ -103,6 +103,13 @@ THREAT_SHELTER_SCORES: dict[str, dict[str, int]] = {
     "flood": {"civic": 8, "school": 7, "worship": 6, "sports": 5, "hospital": 7, "government": 7, "police": 5, "shelter": 4, "open_space": 3, "subway": 1, "bunker": 1, "underground_parking": 0},
     "nuclear_chemical": {"bunker": 10, "subway": 8, "civic": 4, "government": 4, "police": 3, "hospital": 3, "school": 3, "worship": 2, "shelter": 1, "sports": 1, "open_space": 0, "underground_parking": 8},
 }
+
+# A place rated less for the threat is never recommended during an alert.
+MIN_SUITABLE_RATING = 3
+# From this rating on, a place is said to be good for a threat.
+GOOD_RATING = 5
+# Travel time that costs one point of rating.
+MINUTES_PER_POINT = 5
 
 # Default OSM tags for Overpass queries. "&" joins conditions that must all hold.
 # What is really usable is decided afterwards, by overpass.classify.

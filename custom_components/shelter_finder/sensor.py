@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from typing import Any
 
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
@@ -13,134 +15,89 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .alert_coordinator import AlertCoordinator
 from .const import CONF_PERSONS, DOMAIN
 from .coordinator import ShelterUpdateCoordinator
-from .routing import RoutingService, calculate_eta_minutes, haversine_distance
+
+_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     data = hass.data[DOMAIN][entry.entry_id]
     coordinator = data["coordinator"]
     alert_coordinator = data["alert_coordinator"]
-    routing_service = data.get("routing_service")
     persons = entry.data.get(CONF_PERSONS, [])
 
     entities: list[SensorEntity] = []
     for person_id in persons:
         person_name = person_id.split(".")[-1]
-        n = ShelterNearestSensor(coordinator, alert_coordinator, person_id, person_name)
-        d = ShelterDistanceSensor(coordinator, alert_coordinator, person_id, person_name)
-        e = ShelterETASensor(coordinator, alert_coordinator, person_id, person_name)
-        for s in (n, d, e):
-            s._routing_service = routing_service
-        entities.extend([n, d, e])
+        entities.extend(
+            cls(coordinator, alert_coordinator, person_id, person_name)
+            for cls in (ShelterNearestSensor, ShelterDistanceSensor, ShelterETASensor)
+        )
     async_add_entities(entities, update_before_add=True)
     # Updating this one downloads the shelter list: the setup must not wait for it.
     async_add_entities([ShelterAlertTypeSensor(coordinator, alert_coordinator)])
 
 
-def _find_nearest_shelter(
-    shelters: list[dict[str, Any]], lat: float, lon: float,
-) -> dict[str, Any] | None:
-    nearest = None
-    min_dist = float("inf")
-    for shelter in shelters:
-        dist = haversine_distance(lat, lon, shelter["latitude"], shelter["longitude"])
-        if dist < min_dist:
-            min_dist = dist
-            nearest = {**shelter, "distance_m": round(dist)}
-    return nearest
-
-
-async def _async_find_nearest_shelter(
-    routing_service: RoutingService | None,
-    shelters: list[dict[str, Any]],
-    lat: float,
-    lon: float,
-) -> dict[str, Any] | None:
-    if not shelters:
-        return None
-    # Ensure ids
-    normalized = []
-    for s in shelters:
-        if "id" not in s:
-            s = {**s, "id": f"{s.get('latitude')}_{s.get('longitude')}"}
-        normalized.append(s)
-
-    if routing_service is None:
-        best = None
-        best_dist = float("inf")
-        for s in normalized:
-            d = haversine_distance(lat, lon, s["latitude"], s["longitude"])
-            if d < best_dist:
-                best_dist = d
-                best = {**s, "distance_m": round(d), "route_source": "haversine",
-                        "eta_minutes": calculate_eta_minutes(d, "walking")}
-        return best
-
-    # Only the first ones are used. A real route is never shorter than the
-    # straight line, so the nearest shelter is among them.
-    normalized.sort(key=lambda s: haversine_distance(lat, lon, s["latitude"], s["longitude"]))
-    routes = await routing_service.async_get_routes_batch(lat, lon, normalized)
-    best = None
-    best_dist = float("inf")
-    for s in normalized:
-        r = routes.get(s["id"])
-        if r is None:
-            continue
-        if r.distance_m < best_dist:
-            best_dist = r.distance_m
-            best = {
-                **s,
-                "distance_m": round(r.distance_m),
-                "eta_minutes": round(r.eta_seconds / 60.0, 1),
-                "route_source": r.source,
-            }
-    return best
-
-
-def _get_person_coords(hass: HomeAssistant, person_id: str) -> tuple[float, float] | None:
-    state = hass.states.get(person_id)
-    if state is None:
-        return None
-    lat = state.attributes.get("latitude")
-    lon = state.attributes.get("longitude")
-    if lat is None or lon is None:
-        return None
-    return (lat, lon)
-
-
 class _RoutingBackedSensorMixin:
-    """Shared resolver used by nearest/distance/ETA sensors."""
+    """The recommended shelter, shared by the nearest/distance/ETA sensors."""
 
-    _routing_service = None
     _cached_shelter: dict[str, Any] | None = None
-    _computed_from: list[dict[str, Any]] | None = None
+    # The list, the alert and the threats of the last search.
+    _computed_from: tuple[Any, ...] | None = None
+    _refresh_task: asyncio.Task[None] | None = None
 
     @property
     def available(self) -> bool:
         """Unavailable, not unknown, while there is nothing to choose from."""
         return self.coordinator.has_list or bool(self.coordinator.data)
 
+    def _basis(self) -> tuple[Any, ...]:
+        alerts = self._alert_coordinator
+        return self.coordinator.data, alerts.alert_id, tuple(alerts.rated_threats)
+
+    def _is_current(self, basis: tuple[Any, ...] | None) -> bool:
+        current = self._basis()
+        # An equal but new list asks for a new search: someone was located.
+        return basis is not None and basis[0] is current[0] and basis[1:] == current[1:]
+
     @callback
     def _handle_coordinator_update(self) -> None:
-        if self.coordinator.data is self._computed_from:
+        if self._is_current(self._computed_from):
             self.async_write_ha_state()
-        else:
-            self.async_schedule_update_ha_state(True)
+            return
+        # Not async_schedule_update_ha_state: it ignores the request while a
+        # search is running, and an alert must not wait for that one.
+        self._cancel_refresh()
+        self._refresh_task = self.hass.async_create_task(self._refresh())
+        if not self._refresh_task.done():
+            # Waiting for routes: do not leave the place of another alert.
+            self.async_write_ha_state()
 
-    async def _resolve_shelter(self) -> dict[str, Any] | None:
-        if self._alert_coordinator.is_active:
-            return await self._alert_coordinator.get_best_shelter(self._person_id)
-        shelters = self.coordinator.data or []
-        coords = _get_person_coords(self.hass, self._person_id)
-        if coords is None:
-            return None
-        return await _async_find_nearest_shelter(
-            self._routing_service, shelters, coords[0], coords[1]
-        )
+    def _cancel_refresh(self) -> None:
+        if self._refresh_task is not None:
+            self._refresh_task.cancel()
+
+    async def async_will_remove_from_hass(self) -> None:
+        self._cancel_refresh()
+        await super().async_will_remove_from_hass()
+
+    async def _refresh(self) -> None:
+        try:
+            await self.async_update()
+        except Exception:
+            _LOGGER.exception("Shelter search failed for %s", self._person_id)
+        self.async_write_ha_state()
 
     async def async_update(self) -> None:
-        self._computed_from = self.coordinator.data
-        self._cached_shelter = await self._resolve_shelter()
+        while True:
+            basis = self._basis()
+            if self._computed_from is not None and self._computed_from[1:] != basis[1:]:
+                # It may be dangerous now: show nothing rather than that.
+                self._cached_shelter = None
+            self._computed_from = basis
+            shelter = await self._alert_coordinator.get_recommended_shelter(self._person_id)
+            if self._is_current(basis):
+                self._cached_shelter = shelter
+                return
 
 
 class ShelterNearestSensor(_RoutingBackedSensorMixin, CoordinatorEntity, SensorEntity):

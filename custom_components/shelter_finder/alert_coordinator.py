@@ -4,19 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import uuid
 from datetime import datetime, timezone
 from typing import Any
 
 from .const import (
+    MIN_SUITABLE_RATING,
     SHELTER_DISTANCE_CUTOFF_FALLBACK_M,
     SHELTER_DISTANCE_CUTOFF_MIN_CANDIDATES,
     SHELTER_DISTANCE_CUTOFF_MULTIPLIER,
     SHELTER_DISTANCE_CUTOFF_WIDEN,
     THREAT_TYPES,
 )
-from .routing import MAX_DESTINATIONS, RouteResult, RoutingService, calculate_eta_minutes, haversine_distance
-from .shelter_logic import rank_shelters
+from .routing import MAX_DESTINATIONS, RouteResult, RoutingService, haversine_distance
+from .shelter_logic import rank_shelters, rate_type
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -35,6 +37,7 @@ class AlertCoordinator:
         re_notification_interval: int = 5,
         max_re_notifications: int = 3,
         routing_service: "RoutingService | None" = None,
+        enabled_threats: list[str] | None = None,
     ) -> None:
         self.hass = hass
         self.shelter_coordinator = shelter_coordinator
@@ -43,6 +46,10 @@ class AlertCoordinator:
         self.re_notification_interval = re_notification_interval
         self.max_re_notifications = max_re_notifications
         self.routing_service = routing_service
+        # None left means all of them.
+        self._enabled_threats = [
+            t for t in THREAT_TYPES if t in (enabled_threats or [])
+        ] or list(THREAT_TYPES)
         self._is_active = False
         self._alert_id: str | None = None
         self._threat_type: str | None = None
@@ -64,6 +71,18 @@ class AlertCoordinator:
     @property
     def threat_type(self) -> str | None:
         return self._threat_type
+
+    @property
+    def enabled_threats(self) -> list[str]:
+        """The threats chosen in the settings, or all of them."""
+        return list(self._enabled_threats)
+
+    @property
+    def rated_threats(self) -> list[str]:
+        """The threats that places are rated for now."""
+        if self._is_active and self._threat_type is not None:
+            return [self._threat_type]
+        return self.enabled_threats
 
     @property
     def triggered_by(self) -> str | None:
@@ -118,8 +137,20 @@ class AlertCoordinator:
     async def get_best_shelter(
         self, person_entity_id: str, use_routing: bool = True,
     ) -> dict[str, Any] | None:
-        if not self._is_active or self._threat_type is None:
+        """Return the recommended shelter during an alert, None without one."""
+        if not self._is_active:
             return None
+        return await self.get_recommended_shelter(person_entity_id, use_routing)
+
+    async def get_recommended_shelter(
+        self, person_entity_id: str, use_routing: bool = True,
+    ) -> dict[str, Any] | None:
+        """Return the best shelter for the threat, or the most versatile one.
+
+        The alert may change during the search: it goes on with the threat it
+        started with, and the caller must check.
+        """
+        in_alert, threats = self._is_active, self.rated_threats
         state = self.hass.states.get(person_entity_id)
         if state is None:
             return None
@@ -137,12 +168,17 @@ class AlertCoordinator:
             if "id" not in s:
                 s = {**s, "id": f"{s.get('latitude')}_{s.get('longitude')}"}
             normalized.append(s)
+        if in_alert:
+            # Before anything else: nobody is sent to a dangerous place, even
+            # if it is the only one.
+            normalized = [
+                s for s in normalized
+                if rate_type(s.get("shelter_type", ""), threats) >= MIN_SUITABLE_RATING
+            ]
 
         # --- v0.6.3 safety fix ---------------------------------------------
-        # Strict per-person distance cutoff BEFORE ranking. Without this,
-        # a high type-score shelter 20+ km away (pulled into the pool by
-        # another person's zone) can outrank a closer, slightly lower-type
-        # one, because `rank_shelters` weights type 10x over distance.
+        # Strict per-person distance cutoff BEFORE ranking: the pool also holds
+        # the shelters around the other persons, sometimes very far away.
         search_radius_m = getattr(
             self.shelter_coordinator, "search_radius", None
         ) or SHELTER_DISTANCE_CUTOFF_FALLBACK_M
@@ -173,37 +209,32 @@ class AlertCoordinator:
                     widen_cutoff_m,
                 )
                 filtered = widened
+        if not filtered and not in_alert:
+            # In the countryside: better a far place than nothing.
+            filtered = _within(math.inf)
         if not filtered:
             return None
-        normalized = filtered
 
-        ranked = rank_shelters(normalized, self._threat_type, lat, lon)
+        ranked = rank_shelters(filtered, threats, lat, lon, self.travel_mode)
         routes: dict[str, RouteResult] = {}
         if use_routing and self.routing_service is not None:
-            # A real route is longer than the straight line, so it can only
-            # lower a score: the best shelters are among the first ones.
+            # A real route is rarely faster than the straight line, so the best
+            # shelters are among the first ones.
             candidates = ranked[:MAX_DESTINATIONS]
             try:
-                async with asyncio.timeout(ROUTING_TIMEOUT_S):
+                async with asyncio.timeout(ROUTING_TIMEOUT_S if in_alert else None):
                     routes = await self.routing_service.async_get_routes_batch(
-                        lat, lon, candidates, urgent=True,
+                        lat, lon, candidates, urgent=in_alert,
                     )
             except TimeoutError:
                 _LOGGER.warning("Routing is too slow, using straight-line distances")
         if routes:
             # Without those that cannot be reached.
             ranked = rank_shelters(
-                [s for s in candidates if s["id"] in routes], self._threat_type, lat, lon,
-                extra_distances={sid: r.distance_m for sid, r in routes.items()},
+                [s for s in candidates if s["id"] in routes],
+                threats, lat, lon, self.travel_mode, routes,
             )
-        best = dict(ranked[0])
-        route = routes.get(best["id"])
-        if route is not None:
-            best["eta_minutes"] = round(route.eta_seconds / 60.0, 1)
-        else:
-            best["eta_minutes"] = calculate_eta_minutes(best["distance_m"], self.travel_mode)
-        best["route_source"] = route.source if route is not None else "haversine"
-        return best
+        return ranked[0]
 
     def should_re_notify(self, person_entity_id: str) -> bool:
         if not self._is_active:

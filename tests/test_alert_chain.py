@@ -15,15 +15,23 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import async_fire_time_changed
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.shelter_finder.const import CONF_PERSONS, DOMAIN
+from custom_components.shelter_finder.const import (
+    CONF_ENABLED_THREATS,
+    CONF_PERSONS,
+    DOMAIN,
+    SHELTER_LABELS_FR,
+    THREAT_TYPES,
+)
+from custom_components.shelter_finder.routing import RouteResult
 from custom_components.shelter_finder.webhook import async_handle_webhook
 from tests.fakes import FakeResponse, FakeSession, geo, vigilance
 from tests.test_routing_table import Server, table
 from tests.test_setup_entry import PKG, SHELTERS, ha, overpass, setup  # noqa: F401
 
 ALICE, BOB = "person.alice", "person.bob"
+NEAREST = "sensor.alice_shelter_nearest"
 ACTION_EVENT = "mobile_app_notification_action"
 HOME = {"latitude": 48.8566, "longitude": 2.3522}
 
@@ -120,11 +128,11 @@ async def test_every_trigger_notifies_everyone(ha, phones, start, trigger, origi
 
     alice, bob = phones.of("alice")[0], phones.of("bob")[0]
     assert alice["title"] == bob["title"] == "Shelter Finder - storm"
-    assert "Abri: Abri (shelter)" in alice["message"]
+    assert "Abri: Abri (Abri)" in alice["message"]
     assert "48.85,2.35" in alice["data"]["url"] == alice["data"]["clickAction"]
     # No position: same alert, no made-up destination.
     assert "ALERTE STORM" in bob["message"]
-    assert "Aucun abri connu" in bob["message"]
+    assert "Aucun abri adapté connu" in bob["message"]
     assert "consignes des autorités" in bob["message"]
     assert "url" not in bob["data"] and "clickAction" not in bob["data"]
 
@@ -379,7 +387,7 @@ async def test_shelter_search_failure_still_alerts(ha, phones, start) -> None:
         patch(f"{PKG}.sensor._RoutingBackedSensorMixin.async_update", AsyncMock()),
     ):
         await press(ha, "trigger_alert")
-    assert "Aucun abri connu" in phones.of("alice")[0]["message"]
+    assert "Aucun abri adapté connu" in phones.of("alice")[0]["message"]
 
 
 async def test_person_without_a_phone_is_reported(ha, phones, start, caplog) -> None:
@@ -416,7 +424,7 @@ async def test_voice_from_a_button_without_any_shelter(ha, phones, start, overpa
     with patch(f"{PKG}.tts_service.estimate_duration_seconds", return_value=-2):
         await press(ha, "drill_alert")
     assert spoken == [
-        "Ceci est un exercice. Alerte tempete. Aucun abri connu. "
+        "Ceci est un exercice. Alerte tempete. Aucun abri adapte connu. "
         "Suivez les consignes des autorites."
     ]
 
@@ -509,3 +517,128 @@ async def test_readme_names_the_real_entities(ha, phones, start) -> None:
     readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
     documented = set(re.findall(r"button\.[a-z_{}]+", readme))
     assert documented == set(ha.states.async_entity_ids("button"))
+
+
+# --- the entities and the phones follow the same rule -----------------------------------
+
+def around(*types: str) -> list[dict]:
+    """One place of each type, all at the same spot."""
+    return [
+        {**SHELTERS[0], "osm_id": f"node/{t}", "name": t, "shelter_type": t} for t in types
+    ]
+
+
+def recommended(hass) -> tuple[str, list[str]]:
+    return hass.states.get(NEAREST).state, alert(hass).attributes["rated_for"]
+
+
+async def test_entities_and_phones_agree_before_during_and_after(ha, phones, start, overpass) -> None:
+    overpass.return_value = around("civic", "bunker", "open_space")
+    await start()
+    assert recommended(ha) == ("bunker", THREAT_TYPES)
+    # The list never changes: only the alert does.
+    for threat, best in (("earthquake", "open_space"), ("flood", "civic"), ("attack", "bunker")):
+        await service(ha, "trigger_alert", threat_type=threat)
+        assert recommended(ha) == (best, [threat])
+        assert f"Abri: {best} ({SHELTER_LABELS_FR[best]})" in phones.of("alice")[-1]["message"]
+        distance = ha.states.get("sensor.alice_shelter_distance").state
+        eta = ha.states.get("sensor.alice_shelter_eta").state
+        assert f"Distance: {distance}m - ETA: {eta} min" in phones.of("alice")[-1]["message"]
+    await service(ha, "trigger_alert", threat_type="earthquake")
+    await service(ha, "cancel_alert")
+    assert recommended(ha) == ("bunker", THREAT_TYPES)
+
+
+async def test_flood_with_only_underground_places(ha, phones, start, overpass) -> None:
+    overpass.return_value = around("subway", "bunker", "underground_parking")
+    await start()
+    assert ha.states.get(NEAREST).state == "bunker"
+    await service(ha, "trigger_alert", threat_type="flood")
+    assert phones.of("alice")[0]["message"] == (
+        "ALERTE FLOOD\nAucun abri adapté connu pour votre position.\n"
+        "Suivez les consignes des autorités."
+    )
+    assert "url" not in phones.of("alice")[0]["data"]
+    assert ha.states.get(NEAREST).state == "unknown"
+    assert ha.states.get("sensor.alice_shelter_distance").state == "unknown"
+
+
+@pytest.mark.parametrize(("where", "enabled", "best"), [
+    ("data", ["earthquake"], "open_space"),
+    ("options", ["earthquake"], "open_space"),
+    ("data", [], "bunker"),
+])
+async def test_the_enabled_threats_are_read_from_the_entry(
+    ha, phones, overpass, where, enabled, best,
+) -> None:
+    overpass.return_value = around("civic", "bunker", "open_space")
+    saved = {"data": {CONF_PERSONS: [ALICE]}, "options": {}}
+    saved[where][CONF_ENABLED_THREATS] = enabled
+    entry = MockConfigEntry(domain=DOMAIN, **saved)
+    entry.add_to_hass(ha)
+    await ha.config_entries.async_setup(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert recommended(ha) == (best, enabled or THREAT_TYPES)
+
+
+async def test_an_alert_does_not_wait_for_an_ordinary_search(ha, phones, start, overpass) -> None:
+    overpass.return_value = around("bunker", "open_space")
+    entry = await start()
+    data = ha.data[DOMAIN][entry.entry_id]
+    stuck = asyncio.Event()
+
+    async def _routes(lat, lon, candidates, urgent=False):
+        if not urgent:
+            await stuck.wait()
+        return {c["id"]: RouteResult(100, 60, "osrm") for c in candidates}
+
+    with patch.object(data["routing_service"], "async_get_routes_batch", _routes):
+        data["coordinator"].async_set_updated_data(list(data["coordinator"].data))
+        data["dispatcher"].trigger("earthquake")
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert ha.states.get(NEAREST).state == "open_space"
+        # The end of the ordinary search must not bring its answer back.
+        stuck.set()
+        await ha.async_block_till_done()
+        assert ha.states.get(NEAREST).state == "open_space"
+
+
+async def test_the_previous_place_disappears_while_routes_are_awaited(
+    ha, phones, start, overpass,
+) -> None:
+    overpass.return_value = around("bunker", "open_space")
+    entry = await start()
+    data = ha.data[DOMAIN][entry.entry_id]
+    answer = asyncio.Event()
+
+    async def _routes(lat, lon, candidates, urgent=False):
+        await answer.wait()
+        return {c["id"]: RouteResult(100, 60, "osrm") for c in candidates}
+
+    assert ha.states.get(NEAREST).state == "bunker"
+    with patch.object(data["routing_service"], "async_get_routes_batch", _routes):
+        data["dispatcher"].trigger("flood")
+        assert ha.states.get(NEAREST).state == "unknown"
+        answer.set()
+        await ha.async_block_till_done()
+    assert ha.states.get(NEAREST).state == "open_space"
+
+
+async def test_a_confirmation_does_not_start_the_search_again(ha, phones, start) -> None:
+    entry = await start()
+    await press(ha, "trigger_alert")
+    coordinator = ha.data[DOMAIN][entry.entry_id]["alert_coordinator"]
+    with patch.object(coordinator, "get_recommended_shelter", AsyncMock()) as search:
+        await service(ha, "confirm_safe", person=ALICE)
+    search.assert_not_called()
+    assert ha.states.get(NEAREST).state == "Abri"
+
+
+async def test_a_failed_search_does_not_keep_the_previous_place(ha, phones, start, caplog) -> None:
+    entry = await start()
+    assert ha.states.get(NEAREST).state == "Abri"
+    coordinator = ha.data[DOMAIN][entry.entry_id]["alert_coordinator"]
+    with patch.object(coordinator, "get_recommended_shelter", AsyncMock(side_effect=KeyError("x"))):
+        await press(ha, "trigger_alert")
+    assert ha.states.get(NEAREST).state == "unknown"

@@ -21,7 +21,6 @@ from custom_components.shelter_finder import routing
 from custom_components.shelter_finder.alert_coordinator import AlertCoordinator
 from custom_components.shelter_finder.const import USER_AGENT
 from custom_components.shelter_finder.routing import RoutingService
-from custom_components.shelter_finder.sensor import _async_find_nearest_shelter
 
 PUBLIC = "https://routing.openstreetmap.de/routed-foot"
 OWN = "http://osrm.local:5000"
@@ -96,15 +95,21 @@ def gates(monkeypatch):
     monkeypatch.setattr(routing, "PUBLIC_INTERVAL_S", 0.1)
 
 
-def alerts(routing_service, shelters, threat="attack") -> AlertCoordinator:
+def alerts(routing_service, shelters, threat: str | None = "attack") -> AlertCoordinator:
     hass = MagicMock()
     hass.states.get.return_value.attributes = {"latitude": PERSON[0], "longitude": PERSON[1]}
     result = AlertCoordinator(
         hass, MagicMock(data=shelters, search_radius=20000), ["person.alice"],
         routing_service=routing_service,
     )
-    result.trigger(threat)
+    if threat:
+        result.trigger(threat)
     return result
+
+
+async def calm(routing_service, shelters) -> dict:
+    """The recommendation without an alert."""
+    return await alerts(routing_service, shelters, None).get_recommended_shelter("person.alice")
 
 
 # --- one request -----------------------------------------------------------------
@@ -136,7 +141,7 @@ async def test_simultaneous_identical_searches_share_one_request() -> None:
     server.delay = 0.02
     svc = service(server)
     results = await asyncio.gather(
-        *(_async_find_nearest_shelter(svc, [A, B], *PERSON) for _ in range(3)),
+        *(calm(svc, [A, B]) for _ in range(3)),
         svc.async_get_routes_batch(*PERSON, [B, A]),
     )
     assert len(server.calls) == 1
@@ -185,7 +190,7 @@ async def test_unreachable_shelters_are_left_out() -> None:
     server = Server(lambda url: table(None, 900))
     svc = service(server)
     assert set(await svc.async_get_routes_batch(*PERSON, [A, B])) == {"b"}
-    best = await _async_find_nearest_shelter(svc, [A, B], *PERSON)
+    best = await calm(svc, [A, B])
     assert (best["name"], best["route_source"]) == ("b", "osrm")
     best = await alerts(svc, [A, B]).get_best_shelter("person.alice")
     assert (best["name"], best["route_source"], best["distance_m"]) == ("b", "osrm", 900)
@@ -215,13 +220,13 @@ async def test_far_shelters_do_not_win_with_a_straight_line() -> None:
     # The 11th and next used to be compared by straight line with real routes.
     shelters = [shelter(f"s{i}", i) for i in range(1, 13)]
     server = Server(lambda url: table(*(5000 + i for i in range(12))))
-    best = await _async_find_nearest_shelter(service(server), shelters, *PERSON)
+    best = await calm(service(server), shelters)
     assert (best["name"], best["distance_m"], best["route_source"]) == ("s1", 5000, "osrm")
 
 
 async def test_a_long_list_keeps_the_best_types_for_an_alert() -> None:
     near = [shelter(f"s{i}", i / 10) for i in range(1, 120)]
-    bunker = shelter("bunker", 40, "bunker")
+    bunker = shelter("bunker", 12, "bunker")
 
     def answer(url):
         count = url.count(";")
@@ -232,7 +237,7 @@ async def test_a_long_list_keeps_the_best_types_for_an_alert() -> None:
     svc = service(server)
     best = await alerts(svc, [*near, bunker], "attack").get_best_shelter("person.alice")
     assert (best["name"], best["route_source"]) == ("bunker", "osrm")
-    best = await _async_find_nearest_shelter(svc, [*near, bunker], *PERSON)
+    best = await calm(svc, [*near, bunker])
     assert best["name"] == "s1"
 
 

@@ -29,6 +29,7 @@ from .const import (
     CONF_CUSTOM_OSM_TAGS,
     CONF_DEFAULT_TRAVEL_MODE,
     CONF_DEPARTMENT,
+    CONF_ENABLED_THREATS,
     CONF_MAX_RE_NOTIFICATIONS,
     CONF_METEO_FRANCE_API_KEY,
     CONF_OSRM_ENABLED,
@@ -300,6 +301,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         re_notification_interval=re_notif_interval,
         max_re_notifications=max_re_notif,
         routing_service=routing_service,
+        enabled_threats=config.get(CONF_ENABLED_THREATS),
     )
 
     tts_service = TTSService(

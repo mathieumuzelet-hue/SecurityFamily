@@ -2,47 +2,57 @@
 
 from __future__ import annotations
 
-import math
+from collections.abc import Sequence
 from typing import Any
 
-from .const import ADAPTIVE_RADIUS_MIN_RESULTS, THREAT_SHELTER_SCORES
+from .const import (
+    ADAPTIVE_RADIUS_MIN_RESULTS,
+    MINUTES_PER_POINT,
+    THREAT_SHELTER_SCORES,
+    THREAT_TYPES,
+)
+from .routing import RouteResult, calculate_eta_minutes, haversine_distance
 
 
-def _haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    R = 6_371_000
-    phi1 = math.radians(lat1)
-    phi2 = math.radians(lat2)
-    dphi = math.radians(lat2 - lat1)
-    dlambda = math.radians(lon2 - lon1)
-    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
-    return R * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
-
-
-def score_shelter(shelter: dict[str, Any], threat_type: str, distance_m: float) -> float:
-    scores = THREAT_SHELTER_SCORES.get(threat_type, {})
-    type_score = scores.get(shelter.get("shelter_type", ""), 0)
-    distance_bonus = max(0.0, 10.0 * (1.0 - distance_m / 15000.0))
-    return type_score * 10.0 + distance_bonus
+def rate_type(shelter_type: str, threats: Sequence[str]) -> float:
+    """Rate a type of place from 0 to 10: its mean score over the threats, or over all."""
+    threats = threats or THREAT_TYPES
+    return sum(
+        THREAT_SHELTER_SCORES.get(threat, {}).get(shelter_type, 0) for threat in threats
+    ) / len(threats)
 
 
 def rank_shelters(
     shelters: list[dict[str, Any]],
-    threat_type: str,
+    threats: Sequence[str],
     person_lat: float,
     person_lon: float,
-    extra_distances: dict[str, float] | None = None,
+    travel_mode: str = "walking",
+    routes: dict[str, RouteResult] | None = None,
 ) -> list[dict[str, Any]]:
-    scored = []
+    """Return copies of the shelters with their rating and trip, best first."""
+    ranked = []
     for shelter in shelters:
-        shelter_id = shelter.get("id")
-        if extra_distances is not None and shelter_id in extra_distances:
-            distance = extra_distances[shelter_id]
+        route = (routes or {}).get(shelter.get("id", ""))
+        if route is not None and route.source == "osrm":
+            distance, source = route.distance_m, route.source
+            eta = round(route.eta_seconds / 60, 1)
         else:
-            distance = _haversine_distance(person_lat, person_lon, shelter["latitude"], shelter["longitude"])
-        s = score_shelter(shelter, threat_type, distance)
-        scored.append({**shelter, "distance_m": round(distance), "score": s})
-    scored.sort(key=lambda x: x["score"], reverse=True)
-    return scored
+            distance, source = haversine_distance(
+                person_lat, person_lon, shelter["latitude"], shelter["longitude"],
+            ), "haversine"
+            eta = calculate_eta_minutes(distance, travel_mode)
+        rating = rate_type(shelter.get("shelter_type", ""), threats)
+        ranked.append({
+            **shelter,
+            "rating": rating,
+            "distance_m": round(distance),
+            "eta_minutes": eta,
+            "route_source": source,
+            "score": rating - eta / MINUTES_PER_POINT,
+        })
+    ranked.sort(key=lambda s: s["score"], reverse=True)
+    return ranked
 
 
 def compute_adaptive_radii(base_radius: int, max_radius: int, found_count: int, min_results: int = ADAPTIVE_RADIUS_MIN_RESULTS) -> list[int]:
@@ -67,7 +77,7 @@ def deduplicate_shelters(shelters: list[dict[str, Any]], threshold_m: float = 50
             # A park must not erase the school next to it.
             if shelter.get("shelter_type") != existing.get("shelter_type"):
                 continue
-            dist = _haversine_distance(shelter["latitude"], shelter["longitude"], existing["latitude"], existing["longitude"])
+            dist = haversine_distance(shelter["latitude"], shelter["longitude"], existing["latitude"], existing["longitude"])
             if dist < threshold_m:
                 is_dup = True
                 break

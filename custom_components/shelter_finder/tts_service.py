@@ -35,11 +35,11 @@ def build_message(
 
 
 def build_no_shelter_message(threat_type: str, is_drill: bool) -> str:
-    """Build the French TTS message when no shelter is known (ASCII-only)."""
+    """Build the French TTS message when no suitable shelter is known (ASCII-only)."""
     label = THREAT_LABELS_FR.get(threat_type, threat_type)
     prefix = "Ceci est un exercice. " if is_drill else ""
     return (
-        f"{prefix}Alerte {label}. Aucun abri connu. "
+        f"{prefix}Alerte {label}. Aucun abri adapte connu. "
         "Suivez les consignes des autorites."
     )
 
