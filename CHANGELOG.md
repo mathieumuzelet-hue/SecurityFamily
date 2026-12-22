@@ -2,7 +2,7 @@
 
 All notable changes to Shelter Finder are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [0.6.7] — Unreleased
+## [0.6.7] — 2026-12-22
 
 Alert chain. **Up to version 0.6.6, the alert and drill buttons and the webhook
 sent nothing**: no notification and no voice announcement. Only the
@@ -49,7 +49,7 @@ it, then allow critical alerts on each phone (see the README).
 - Two voice announcements in a row no longer leave the speakers at the alert
   volume.
 
-## [0.6.6] — Unreleased
+## [0.6.6] — 2026-12-22
 
 Reliable alerts. **Automatic alerts did not work in versions 0.6.0 to 0.6.5**:
 the Météo-France feed they polled does not exist any more (404), Géorisques does
