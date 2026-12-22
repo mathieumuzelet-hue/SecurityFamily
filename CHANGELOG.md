@@ -2,9 +2,9 @@
 
 All notable changes to Shelter Finder are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.6.8] — 2026-12-22
 
-Simple options (0.6.8). The options are now a menu of four pages in plain
+Simple options. The options are now a menu of four pages in plain
 language, and the integration no longer depends on Overpass to start. Nothing has
 to be done: the saved settings are kept as they are.
 
