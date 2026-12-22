@@ -38,7 +38,9 @@ class _FakeCoordinator:
         self._active = False
         self._threat: str | None = None
         self._by: str | None = None
+        self._drill = False
         self.trigger_calls: list[tuple[str, str]] = []
+        self.messages: list[str] = []
         self.cancel_calls = 0
 
     @property
@@ -49,9 +51,15 @@ class _FakeCoordinator:
     def triggered_by(self) -> str | None:
         return self._by
 
+    @property
+    def is_drill(self) -> bool:
+        return self._drill
+
     def trigger(
         self, threat_type: str, triggered_by: str = "manual", drill: bool = False,
+        message: str = "",
     ) -> None:
+        self.messages.append(message)
         self._active = True
         self._threat = threat_type
         self._by = triggered_by
@@ -62,6 +70,7 @@ class _FakeCoordinator:
         self._active = False
         self._threat = None
         self._by = None
+        self._drill = False
         self.cancel_calls += 1
 
 
@@ -95,8 +104,7 @@ async def test_poll_triggers_alert_when_matching():
     mgr = AlertProviderManager(
         hass=_make_hass_with_home(),
         providers=[provider],
-        alert_coordinator=coord,
-        trigger_callback=lambda: None,
+        dispatcher=coord,
         polling_interval=60,
         auto_cancel=True,
         min_severity="severe",
@@ -115,8 +123,7 @@ async def test_poll_ignores_below_min_severity():
     mgr = AlertProviderManager(
         hass=_make_hass_with_home(),
         providers=[provider],
-        alert_coordinator=coord,
-        trigger_callback=lambda: None,
+        dispatcher=coord,
         polling_interval=60,
         auto_cancel=True,
         min_severity="severe",
@@ -135,8 +142,7 @@ async def test_poll_dedupes_existing_alert_id():
     mgr = AlertProviderManager(
         hass=_make_hass_with_home(),
         providers=[provider],
-        alert_coordinator=coord,
-        trigger_callback=lambda: None,
+        dispatcher=coord,
         polling_interval=60,
         auto_cancel=True,
         min_severity="severe",
@@ -155,8 +161,7 @@ async def test_auto_cancel_when_alert_disappears():
     mgr = AlertProviderManager(
         hass=_make_hass_with_home(),
         providers=[provider],
-        alert_coordinator=coord,
-        trigger_callback=lambda: None,
+        dispatcher=coord,
         polling_interval=60,
         auto_cancel=True,
         min_severity="severe",
@@ -178,8 +183,7 @@ async def test_auto_cancel_disabled_keeps_alert_active():
     mgr = AlertProviderManager(
         hass=_make_hass_with_home(),
         providers=[provider],
-        alert_coordinator=coord,
-        trigger_callback=lambda: None,
+        dispatcher=coord,
         polling_interval=60,
         auto_cancel=False,
         min_severity="severe",
@@ -200,8 +204,7 @@ async def test_auto_cancel_only_cancels_own_trigger():
     mgr = AlertProviderManager(
         hass=_make_hass_with_home(),
         providers=[provider],
-        alert_coordinator=coord,
-        trigger_callback=lambda: None,
+        dispatcher=coord,
         polling_interval=60,
         auto_cancel=True,
         min_severity="severe",
@@ -220,8 +223,7 @@ async def test_does_not_trigger_when_alert_already_active():
     mgr = AlertProviderManager(
         hass=_make_hass_with_home(),
         providers=[provider],
-        alert_coordinator=coord,
-        trigger_callback=lambda: None,
+        dispatcher=coord,
         polling_interval=60,
         auto_cancel=True,
         min_severity="severe",
@@ -233,29 +235,8 @@ async def test_does_not_trigger_when_alert_already_active():
     assert coord.trigger_calls == [("attack", "manual")]
 
 
-@pytest.mark.asyncio
-async def test_trigger_callback_called_on_trigger():
-    provider = _FakeProvider([_alert("a1")])
-    coord = _FakeCoordinator()
-    calls: list[int] = []
-    mgr = AlertProviderManager(
-        hass=_make_hass_with_home(),
-        providers=[provider],
-        alert_coordinator=coord,
-        trigger_callback=lambda: calls.append(1),
-        polling_interval=60,
-        auto_cancel=True,
-        min_severity="severe",
-    )
-
-    await mgr.async_poll_once()
-
-    assert calls == [1]
-
-
 def _manager(provider, coord, hass=None, **kwargs) -> AlertProviderManager:
     options = {
-        "trigger_callback": lambda: None,
         "polling_interval": 60,
         "auto_cancel": True,
         "min_severity": "severe",
@@ -264,7 +245,7 @@ def _manager(provider, coord, hass=None, **kwargs) -> AlertProviderManager:
     return AlertProviderManager(
         hass=hass or _make_hass_with_home(),
         providers=[provider],
-        alert_coordinator=coord,
+        dispatcher=coord,
         **options,
     )
 
@@ -304,19 +285,6 @@ async def test_failure_neither_cancels_nor_repeats_the_alert(error):
     provider._alerts = []
     await mgr.async_poll_once()
     assert coord.cancel_calls == 1
-
-
-@pytest.mark.asyncio
-async def test_cancel_callback_refreshes_the_entities():
-    provider = _FakeProvider([_alert("a1")])
-    cancelled: list[int] = []
-    mgr = _manager(
-        provider, _FakeCoordinator(), cancel_callback=lambda: cancelled.append(1),
-    )
-    await mgr.async_poll_once()
-    provider._alerts = []
-    await mgr.async_poll_once()
-    assert cancelled == [1]
 
 
 @pytest.mark.asyncio
@@ -405,10 +373,34 @@ async def test_same_threat_takes_over_silently():
 
 
 @pytest.mark.asyncio
-async def test_alert_hidden_by_a_drill_triggers_once_the_drill_ends():
+async def test_alert_replaces_a_drill_at_once():
     provider = _FakeProvider([_alert("a1")])
     coord = _FakeCoordinator()
     coord.trigger("storm", triggered_by="button", drill=True)
+    mgr = _manager(provider, coord)
+    await mgr.async_poll_once()
+    assert coord.trigger_calls[-1] == ("flood", "provider:fake")
+    assert not coord.is_drill
+    assert coord.messages[-1] == "t"  # the title of the alert
+
+
+@pytest.mark.asyncio
+async def test_alert_cancelled_by_the_user_does_not_come_back_through_a_drill():
+    provider = _FakeProvider([_alert("a1")])
+    coord = _FakeCoordinator()
+    mgr = _manager(provider, coord)
+    await mgr.async_poll_once()
+    coord.cancel()
+    coord.trigger("storm", triggered_by="button", drill=True)
+    await mgr.async_poll_once()
+    assert coord.is_drill
+
+
+@pytest.mark.asyncio
+async def test_alert_hidden_by_a_manual_one_triggers_once_that_one_ends():
+    provider = _FakeProvider([_alert("a1")])
+    coord = _FakeCoordinator()
+    coord.trigger("storm", triggered_by="button")
     mgr = _manager(provider, coord)
     await mgr.async_poll_once()
     assert len(coord.trigger_calls) == 1

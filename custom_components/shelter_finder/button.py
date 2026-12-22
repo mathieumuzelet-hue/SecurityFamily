@@ -7,28 +7,25 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .alert_coordinator import AlertCoordinator
+from .alert_dispatcher import AlertDispatcher
 from .const import DOMAIN, THREAT_TYPES
-from .coordinator import ShelterUpdateCoordinator
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
-    data = hass.data[DOMAIN][entry.entry_id]
-    coordinator = data["coordinator"]
-    alert_coordinator = data["alert_coordinator"]
+    dispatcher = hass.data[DOMAIN][entry.entry_id]["dispatcher"]
     entities: list[ButtonEntity] = [
-        ShelterTriggerAlertButton(coordinator, alert_coordinator),
-        ShelterCancelAlertButton(coordinator, alert_coordinator),
+        ShelterTriggerAlertButton(dispatcher),
+        ShelterCancelAlertButton(dispatcher),
         # One drill button per threat type — lets users rehearse every
         # response plan (storm, earthquake, attack, armed_conflict, flood,
         # nuclear_chemical). The default "storm" button keeps the legacy
         # entity_id for backwards compatibility.
-        ShelterDrillButton(coordinator, alert_coordinator),
+        ShelterDrillButton(dispatcher),
     ]
     for threat in THREAT_TYPES:
         if threat == "storm":
             continue  # covered by the legacy default ShelterDrillButton
-        entities.append(ShelterDrillButton(coordinator, alert_coordinator, threat_type=threat))
+        entities.append(ShelterDrillButton(dispatcher, threat_type=threat))
     async_add_entities(entities)
 
 
@@ -38,13 +35,11 @@ class ShelterTriggerAlertButton(ButtonEntity):
     _attr_name = "Trigger alert"
     _attr_icon = "mdi:alert-plus"
 
-    def __init__(self, coordinator: ShelterUpdateCoordinator, alert_coordinator: AlertCoordinator) -> None:
-        self._coordinator = coordinator
-        self._alert_coordinator = alert_coordinator
+    def __init__(self, dispatcher: AlertDispatcher) -> None:
+        self._dispatcher = dispatcher
 
     async def async_press(self) -> None:
-        self._alert_coordinator.trigger("storm", triggered_by="button")
-        self._coordinator.async_set_updated_data(self._coordinator.data or [])
+        self._dispatcher.trigger("storm", triggered_by="button")
 
 
 class ShelterCancelAlertButton(ButtonEntity):
@@ -53,13 +48,11 @@ class ShelterCancelAlertButton(ButtonEntity):
     _attr_name = "Cancel alert"
     _attr_icon = "mdi:alert-remove"
 
-    def __init__(self, coordinator: ShelterUpdateCoordinator, alert_coordinator: AlertCoordinator) -> None:
-        self._coordinator = coordinator
-        self._alert_coordinator = alert_coordinator
+    def __init__(self, dispatcher: AlertDispatcher) -> None:
+        self._dispatcher = dispatcher
 
     async def async_press(self) -> None:
-        self._alert_coordinator.cancel()
-        self._coordinator.async_set_updated_data(self._coordinator.data or [])
+        self._dispatcher.cancel()
 
 
 class ShelterDrillButton(ButtonEntity):
@@ -75,12 +68,10 @@ class ShelterDrillButton(ButtonEntity):
 
     def __init__(
         self,
-        coordinator: ShelterUpdateCoordinator,
-        alert_coordinator: AlertCoordinator,
+        dispatcher: AlertDispatcher,
         threat_type: str = "storm",
     ) -> None:
-        self._coordinator = coordinator
-        self._alert_coordinator = alert_coordinator
+        self._dispatcher = dispatcher
         self._threat_type = threat_type
         if threat_type == "storm":
             # Keep legacy unique_id so existing installs don't get a duplicate.
@@ -91,7 +82,6 @@ class ShelterDrillButton(ButtonEntity):
             self._attr_name = f"Drill alert {threat_type} (exercice)"
 
     async def async_press(self) -> None:
-        self._alert_coordinator.trigger(
+        self._dispatcher.trigger(
             self._threat_type, triggered_by="button", drill=True,
         )
-        self._coordinator.async_set_updated_data(self._coordinator.data or [])

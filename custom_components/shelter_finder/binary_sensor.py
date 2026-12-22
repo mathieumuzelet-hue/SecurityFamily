@@ -55,6 +55,7 @@ class ShelterAlertBinarySensor(CoordinatorEntity, BinarySensorEntity):
             "threat_type": ac.threat_type,
             "triggered_at": str(ac.triggered_at) if ac.triggered_at else None,
             "triggered_by": ac.triggered_by,
+            "persons_total": list(ac.persons),
             "persons_safe": ac.persons_safe,
             "drill": bool(ac.is_drill),
             "shelters": shelter_list,

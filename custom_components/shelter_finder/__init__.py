@@ -17,6 +17,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .alert_coordinator import AlertCoordinator
+from .alert_dispatcher import AlertDispatcher
 from .alert_provider_manager import AlertProviderManager
 from .alert_providers.meteo_france import MeteoFranceProvider
 from .cache import ShelterCache
@@ -72,7 +73,7 @@ from .coordinator import ShelterUpdateCoordinator
 from .department import DepartmentResolver
 from .overpass import OverpassClient
 from .routing import RoutingService, is_public_osrm_url, resolve_osrm_url
-from .tts_service import TTSService, build_shelters_by_person
+from .tts_service import TTSService
 from .webhook import async_handle_webhook
 
 _LOGGER = logging.getLogger(__name__)
@@ -108,9 +109,7 @@ def _build_alert_provider_manager(
     hass: HomeAssistant,
     session,
     config: dict,
-    alert_coordinator: AlertCoordinator,
-    trigger_callback,
-    cancel_callback=None,
+    dispatcher: AlertDispatcher,
     entry_id: str = "",
 ) -> AlertProviderManager | None:
     """Build the FR-Alert manager from config; returns None if no provider is enabled."""
@@ -138,9 +137,7 @@ def _build_alert_provider_manager(
     return AlertProviderManager(
         hass=hass,
         providers=providers,
-        alert_coordinator=alert_coordinator,
-        trigger_callback=trigger_callback,
-        cancel_callback=cancel_callback,
+        dispatcher=dispatcher,
         entry_id=entry_id,
         polling_interval=polling_interval,
         auto_cancel=bool(config.get(CONF_PROVIDER_AUTO_CANCEL, DEFAULT_PROVIDER_AUTO_CANCEL)),
@@ -257,27 +254,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         volume=config.get(CONF_TTS_VOLUME, DEFAULT_TTS_VOLUME),
     )
 
+    dispatcher = AlertDispatcher(hass, coordinator, alert_coordinator, tts_service)
+    dispatcher.async_start()
+    entry.async_on_unload(dispatcher.async_stop)
+
     hass.data[DOMAIN][entry.entry_id] = {
         "coordinator": coordinator,
         "alert_coordinator": alert_coordinator,
+        "dispatcher": dispatcher,
         "cache": cache,
         "routing_service": routing_service,
         "tts_service": tts_service,
     }
 
-    def _on_provider_trigger() -> None:
-        _notify_coordinators(hass)
-        hass.async_create_task(
-            _send_alert_notifications(hass, alert_coordinator, "", tts_service=tts_service)
-        )
-
     provider_manager = _build_alert_provider_manager(
         hass=hass,
         session=session,
         config=config,
-        alert_coordinator=alert_coordinator,
-        trigger_callback=_on_provider_trigger,
-        cancel_callback=lambda: _notify_coordinators(hass),
+        dispatcher=dispatcher,
         entry_id=entry.entry_id,
     )
     hass.data[DOMAIN][entry.entry_id]["alert_provider_manager"] = provider_manager
@@ -352,37 +346,21 @@ def _iter_entry_data(hass: HomeAssistant):
             yield value
 
 
-def _notify_coordinators(hass: HomeAssistant) -> None:
-    """Signal all coordinators to re-push data to their entity listeners."""
-    for entry_data in _iter_entry_data(hass):
-        coord = entry_data["coordinator"]
-        coord.async_set_updated_data(coord.data or [])
-
-
 def _register_services(hass: HomeAssistant) -> None:
     """Register Shelter Finder services."""
 
     async def handle_trigger_alert(call: ServiceCall) -> None:
-        threat_type = call.data["threat_type"]
-        message = call.data.get("message", "")
-        drill = call.data.get("drill", False)
         for entry_data in _iter_entry_data(hass):
-            ac = entry_data.get("alert_coordinator")
-            if ac is None:
-                continue
-            ac.trigger(threat_type, triggered_by="service", drill=drill)
-            _notify_coordinators(hass)
-            await _send_alert_notifications(
-                hass, ac, message, tts_service=entry_data.get("tts_service"),
+            entry_data["dispatcher"].trigger(
+                call.data["threat_type"],
+                triggered_by="service",
+                drill=call.data["drill"],
+                message=call.data["message"],
             )
 
     async def handle_cancel_alert(call: ServiceCall) -> None:
         for entry_data in _iter_entry_data(hass):
-            ac = entry_data.get("alert_coordinator")
-            if ac is None:
-                continue
-            ac.cancel()
-        _notify_coordinators(hass)
+            entry_data["dispatcher"].cancel()
 
     async def handle_refresh_shelters(call: ServiceCall) -> None:
         for entry_data in _iter_entry_data(hass):
@@ -413,13 +391,8 @@ def _register_services(hass: HomeAssistant) -> None:
                     await entry_data["coordinator"].async_force_refresh()
 
     async def handle_confirm_safe(call: ServiceCall) -> None:
-        person = call.data["person"]
         for entry_data in _iter_entry_data(hass):
-            ac = entry_data.get("alert_coordinator")
-            if ac is None:
-                continue
-            ac.confirm_safe(person)
-        _notify_coordinators(hass)
+            entry_data["dispatcher"].confirm_safe(call.data["person"])
 
     hass.services.async_register(
         DOMAIN, "trigger_alert", handle_trigger_alert,
@@ -445,105 +418,3 @@ def _register_services(hass: HomeAssistant) -> None:
         DOMAIN, "confirm_safe", handle_confirm_safe,
         schema=vol.Schema({vol.Required("person"): cv.string}),
     )
-
-
-def _find_mobile_app_service(hass: HomeAssistant, person_name: str) -> str | None:
-    """Find the notify service for a person by checking available services."""
-    # Try exact match first
-    candidate = f"mobile_app_{person_name}"
-    if hass.services.has_service("notify", candidate):
-        return candidate
-
-    # Try lowercase variants and partial matches
-    for service in hass.services.async_services().get("notify", {}):
-        if person_name.lower() in service.lower():
-            return service
-
-    return None
-
-
-async def _send_alert_notifications(
-    hass: HomeAssistant,
-    alert_coordinator: AlertCoordinator,
-    message: str = "",
-    tts_service: TTSService | None = None,
-) -> None:
-    """Send push notifications to all tracked persons.
-
-    `tts_service` is passed explicitly from the caller (per-entry) rather than
-    read from a shared hass.data global — this keeps the call site safe if
-    multiple config entries are ever created.
-    """
-    for person_id in alert_coordinator.persons:
-        best = await alert_coordinator.get_best_shelter(person_id)
-        if best is None:
-            continue
-
-        person_name = person_id.split(".")[-1]
-        device_service = _find_mobile_app_service(hass, person_name)
-
-        nav_url = (
-            f"https://www.google.com/maps/dir/?api=1"
-            f"&destination={best['latitude']},{best['longitude']}"
-            f"&travelmode=walking"
-        )
-
-        notif_message = (
-            f"ALERTE {alert_coordinator.threat_type.upper()}\n"
-            f"Abri: {best['name']} ({best['shelter_type']})\n"
-            f"Distance: {best['distance_m']}m - ETA: {best.get('eta_minutes', '?')} min\n"
-        )
-        if message:
-            notif_message = f"{message}\n\n{notif_message}"
-
-        if device_service is None:
-            _LOGGER.warning(
-                "No mobile_app notify service found for %s — "
-                "check that the companion app is installed and the device name matches",
-                person_id,
-            )
-            continue
-
-        is_drill = bool(getattr(alert_coordinator, "is_drill", False))
-        title_prefix = "[EXERCICE] " if is_drill else ""
-        push_priority = "normal" if is_drill else "high"
-        title = f"{title_prefix}Shelter Finder - {alert_coordinator.threat_type}"
-
-        try:
-            await hass.services.async_call(
-                "notify", device_service,
-                {
-                    "message": notif_message,
-                    "title": title,
-                    "data": {
-                        "actions": [{"action": "CONFIRM_SAFE", "title": "Je suis à l'abri"}],
-                        "url": nav_url,
-                        "clickAction": nav_url,
-                        "priority": push_priority,
-                        "ttl": 0,
-                    },
-                },
-                blocking=False,
-            )
-            alert_coordinator.record_notification(person_id)
-        except Exception:
-            _LOGGER.exception("Failed to send notification to %s", person_id)
-
-    # v0.6: Voice announcement on speakers — fire-and-forget so push
-    # notifications are not serialized behind the TTS playback + volume
-    # restore cycle (which can take 10+ seconds on slow speakers).
-    if tts_service is not None:
-        is_drill = getattr(alert_coordinator, "is_drill", False)
-
-        async def _run_tts() -> None:
-            try:
-                shelters_by_person = await build_shelters_by_person(alert_coordinator)
-                await tts_service.async_announce(
-                    threat_type=alert_coordinator.threat_type,
-                    shelters_by_person=shelters_by_person,
-                    is_drill=is_drill,
-                )
-            except Exception:
-                _LOGGER.exception("TTS announcement failed")
-
-        hass.async_create_task(_run_tts())

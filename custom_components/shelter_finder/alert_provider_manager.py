@@ -10,7 +10,7 @@ from typing import Any, Callable
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.event import async_track_time_interval
 
-from .alert_coordinator import AlertCoordinator
+from .alert_dispatcher import AlertDispatcher
 from .alert_providers.base import (
     AlertProvider,
     GouvAlert,
@@ -29,27 +29,23 @@ def _rank(alert: GouvAlert) -> int:
 
 
 class AlertProviderManager:
-    """Polls providers, filters alerts, drives AlertCoordinator."""
+    """Polls providers, filters alerts, drives AlertDispatcher."""
 
     def __init__(
         self,
         hass: HomeAssistant,
         providers: list[AlertProvider],
-        alert_coordinator: AlertCoordinator,
-        trigger_callback: Callable[[], None],
+        dispatcher: AlertDispatcher,
         polling_interval: int,
         auto_cancel: bool,
         min_severity: str,
         zone_entity_id: str = "zone.home",
-        cancel_callback: Callable[[], None] | None = None,
         entry_id: str = "",
     ) -> None:
         self._hass = hass
         self.health = SourceHealth(hass, entry_id)
         self._providers = providers
-        self._coord = alert_coordinator
-        self._trigger_callback = trigger_callback
-        self._cancel_callback = cancel_callback
+        self._dispatcher = dispatcher
         self._polling_interval = polling_interval
         self._auto_cancel = auto_cancel
         self._min_severity = min_severity
@@ -158,8 +154,8 @@ class AlertProviderManager:
             if key in in_force or alert.source in failed
         }
         if not (
-            self._coord.is_active
-            and (self._coord.triggered_by or "").startswith(_PROVIDER_TRIGGER_PREFIX)
+            self._dispatcher.is_active
+            and (self._dispatcher.triggered_by or "").startswith(_PROVIDER_TRIGGER_PREFIX)
         ):
             self._active = None
 
@@ -168,9 +164,9 @@ class AlertProviderManager:
         active = self._active
 
         if active is None:
-            # A drill or a manual alert is not replaced: `new` stays new and
-            # triggers when that one is cancelled.
-            if new and not self._coord.is_active:
+            # A drill is replaced at once. A real manual alert is not: `new`
+            # stays new and triggers when that one is cancelled.
+            if new and (not self._dispatcher.is_active or self._dispatcher.is_drill):
                 self._trigger(new[0])
             return
 
@@ -203,29 +199,19 @@ class AlertProviderManager:
     def _trigger(self, alert: GouvAlert) -> None:
         self._known[alert.event_key] = alert
         self._active = alert
-        self._coord.trigger(
+        self._dispatcher.trigger(
             alert.threat_type,
             triggered_by=f"{_PROVIDER_TRIGGER_PREFIX}{alert.source}",
+            message=alert.title,
         )
         _LOGGER.info(
             "Automatic alert %s (%s, %s) from %s",
             alert.threat_type, alert.severity, alert.alert_id, alert.source,
         )
-        self._run_callback(self._trigger_callback)
 
     def _cancel(self, alert: GouvAlert) -> None:
         if not self._auto_cancel:
             return
         _LOGGER.info("Automatic alert %s is over, cancelling", alert.alert_id)
         self._active = None
-        self._coord.cancel()
-        self._run_callback(self._cancel_callback)
-
-    @staticmethod
-    def _run_callback(callback: Callable[[], None] | None) -> None:
-        if callback is None:
-            return
-        try:
-            callback()
-        except Exception:  # pragma: no cover
-            _LOGGER.exception("Alert callback raised")
+        self._dispatcher.cancel()

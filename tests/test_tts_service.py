@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+
+import pytest
+
 from custom_components.shelter_finder.const import (
     DEFAULT_TTS_BUFFER_SECONDS,
     DEFAULT_TTS_VOLUME,
@@ -95,7 +99,7 @@ def test_build_message_unknown_eta_shows_question_mark() -> None:
 
 from unittest.mock import MagicMock
 
-from custom_components.shelter_finder.tts_service import resolve_tts_service
+from custom_components.shelter_finder.tts_service import Voice, resolve_voice
 
 
 def _hass_with_tts_services(names: list[str]) -> MagicMock:
@@ -107,41 +111,53 @@ def _hass_with_tts_services(names: list[str]) -> MagicMock:
     return hass
 
 
-def test_resolve_tts_service_uses_configured_when_available() -> None:
+def test_resolve_voice_uses_configured_when_available() -> None:
     hass = _hass_with_tts_services(["google_translate_say", "cloud_say"])
-    assert resolve_tts_service(hass, configured="cloud_say") == "cloud_say"
+    assert resolve_voice(hass, configured="cloud_say") == Voice("cloud_say")
 
 
-def test_resolve_tts_service_falls_back_when_configured_missing() -> None:
+def test_resolve_voice_falls_back_when_configured_missing() -> None:
     hass = _hass_with_tts_services(["google_translate_say"])
     # Configured "piper" is not available -> fall back to auto-detect.
-    assert resolve_tts_service(hass, configured="piper") == "google_translate_say"
+    assert resolve_voice(hass, configured="piper") == Voice("google_translate_say")
 
 
-def test_resolve_tts_service_auto_detect_prefers_google() -> None:
+def test_resolve_voice_auto_detect_prefers_google() -> None:
     hass = _hass_with_tts_services(["cloud_say", "google_translate_say", "speak"])
-    assert resolve_tts_service(hass, configured=None) == "google_translate_say"
+    assert resolve_voice(hass, configured=None) == Voice("google_translate_say")
 
 
-def test_resolve_tts_service_auto_detect_second_choice() -> None:
+def test_resolve_voice_auto_detect_second_choice() -> None:
     hass = _hass_with_tts_services(["cloud_say", "speak"])
-    assert resolve_tts_service(hass, configured=None) == "cloud_say"
+    assert resolve_voice(hass, configured=None) == Voice("cloud_say")
 
 
-def test_resolve_tts_service_auto_detect_third_choice() -> None:
+def test_resolve_voice_auto_is_not_a_service_name(caplog) -> None:
+    hass = _hass_with_tts_services(["google_translate_say"])
+    assert resolve_voice(hass, configured="auto") == Voice("google_translate_say")
+    assert not caplog.records
+
+
+def test_resolve_voice_accepts_a_full_service_name() -> None:
+    hass = _hass_with_tts_services(["google_translate_say", "cloud_say"])
+    assert resolve_voice(hass, configured="tts.cloud_say") == Voice("cloud_say")
+
+
+@pytest.mark.parametrize("configured", [None, "speak"])
+def test_resolve_voice_speak_needs_an_engine(configured) -> None:
     hass = _hass_with_tts_services(["speak"])
-    assert resolve_tts_service(hass, configured=None) == "speak"
+    assert resolve_voice(hass, configured=configured) is None
 
 
-def test_resolve_tts_service_none_available_returns_none() -> None:
+def test_resolve_voice_none_available_returns_none() -> None:
     hass = MagicMock()
     hass.services.async_services.return_value = {"notify": {}}
-    assert resolve_tts_service(hass, configured=None) is None
+    assert resolve_voice(hass, configured=None) is None
 
 
-def test_resolve_tts_service_empty_string_treated_as_none() -> None:
+def test_resolve_voice_empty_string_treated_as_none() -> None:
     hass = _hass_with_tts_services(["google_translate_say"])
-    assert resolve_tts_service(hass, configured="") == "google_translate_say"
+    assert resolve_voice(hass, configured="") == Voice("google_translate_say")
 
 
 from custom_components.shelter_finder.tts_service import resolve_targets
@@ -210,8 +226,6 @@ def test_estimate_duration_medium_message() -> None:
     # 75 chars / 15 cps = 5s
     assert estimate_duration_seconds("x" * 75) == 5
 
-
-import pytest
 
 from custom_components.shelter_finder.tts_service import TTSService
 
@@ -366,11 +380,11 @@ async def test_tts_service_drill_prefix(monkeypatch) -> None:
         AsyncMock(),
     )
     kitchen = _speaker_state("media_player.kitchen", 0.3)
-    hass = _hass_for_announce([kitchen], ["speak"])
+    hass = _hass_for_announce([kitchen], ["cloud_say"])
     svc = TTSService(
         hass=hass,
         enabled=True,
-        configured_service="speak",
+        configured_service="cloud_say",
         configured_players=["media_player.kitchen"],
         volume=0.8,
     )
@@ -379,10 +393,10 @@ async def test_tts_service_drill_prefix(monkeypatch) -> None:
         shelters_by_person={"person.alice": {"name": "Metro", "distance_m": 100, "eta_minutes": 2}},
         is_drill=True,
     )
-    # Find the tts.speak call and check message starts with drill prefix
+    # Find the tts.cloud_say call and check message starts with drill prefix
     tts_calls = [
         c for c in hass.services.async_call.await_args_list
-        if c.args[:2] == ("tts", "speak")
+        if c.args[:2] == ("tts", "cloud_say")
     ]
     assert len(tts_calls) == 1
     assert tts_calls[0].args[2]["message"].startswith("Ceci est un exercice. ")
@@ -455,31 +469,43 @@ async def test_tts_service_missing_volume_level_skips_restore(monkeypatch) -> No
     assert vol_set_calls[0].args[2]["volume_level"] == 0.8
 
 
-from custom_components.shelter_finder.tts_service import build_shelters_by_person
+@pytest.mark.parametrize(("is_drill", "prefix"), [(False, ""), (True, "Ceci est un exercice. ")])
+async def test_announces_even_without_a_known_shelter(monkeypatch, is_drill, prefix) -> None:
+    monkeypatch.setattr(
+        "custom_components.shelter_finder.tts_service.asyncio.sleep", AsyncMock(),
+    )
+    hass = _hass_for_announce([_speaker_state("media_player.a", 0.3)], ["google_translate_say"])
+    svc = TTSService(hass, True, None, ["media_player.a"], 0.8)
+    await svc.async_announce("flood", {}, is_drill=is_drill)
+    messages = [
+        c.args[2]["message"] for c in hass.services.async_call.await_args_list
+        if c.args[0] == "tts"
+    ]
+    assert messages == [
+        f"{prefix}Alerte inondation. Aucun abri connu. Suivez les consignes des autorites."
+    ]
 
 
-async def test_build_shelters_by_person_skips_none() -> None:
-    ac = MagicMock()
-    ac.persons = ["person.alice", "person.bob"]
+async def test_announcements_do_not_overlap(monkeypatch) -> None:
+    """The second one would otherwise save, then restore, the alert volume."""
+    released = asyncio.Event()
+    real_sleep = asyncio.sleep
 
-    async def _get(p):
-        if p == "person.alice":
-            return {"name": "Abri", "distance_m": 200, "eta_minutes": 3}
-        return None
+    async def _sleep(_seconds):
+        await released.wait()
 
-    ac.get_best_shelter = _get
-    result = await build_shelters_by_person(ac)
-    assert result == {
-        "person.alice": {"name": "Abri", "distance_m": 200, "eta_minutes": 3},
-    }
-
-
-async def test_build_shelters_by_person_empty_when_no_shelters() -> None:
-    ac = MagicMock()
-    ac.persons = ["person.alice"]
-
-    async def _none(_p):
-        return None
-
-    ac.get_best_shelter = _none
-    assert await build_shelters_by_person(ac) == {}
+    monkeypatch.setattr("custom_components.shelter_finder.tts_service.asyncio.sleep", _sleep)
+    hass = _hass_for_announce([_speaker_state("media_player.a", 0.3)], ["google_translate_say"])
+    svc = TTSService(hass, True, None, ["media_player.a"], 0.8)
+    tasks = [asyncio.ensure_future(svc.async_announce("flood", {})) for _ in range(2)]
+    for _ in range(10):
+        await real_sleep(0)
+    spoken = [c for c in hass.services.async_call.await_args_list if c.args[0] == "tts"]
+    assert len(spoken) == 1
+    released.set()
+    await asyncio.gather(*tasks)
+    volumes = [
+        c.args[2]["volume_level"] for c in hass.services.async_call.await_args_list
+        if c.args[0] == "media_player"
+    ]
+    assert volumes == [0.8, 0.3, 0.8, 0.3]

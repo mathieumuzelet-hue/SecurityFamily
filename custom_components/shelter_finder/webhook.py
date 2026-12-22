@@ -26,16 +26,20 @@ async def async_handle_webhook(hass: Any, webhook_id: str, request: Request) -> 
         return Response(status=400, text=f"Unknown threat_type: {threat_type}. Valid: {', '.join(THREAT_TYPES)}")
 
     source = data.get("source", "unknown")
+    message = str(data.get("message") or "")
 
     # Trigger on every configured entry; webhook is domain-wide.
     triggered = 0
     for value in hass.data.get(DOMAIN, {}).values():
         if not isinstance(value, dict):
             continue
-        ac = value.get("alert_coordinator")
-        if ac is None:
+        dispatcher = value.get("dispatcher")
+        if dispatcher is None:
             continue
-        ac.trigger(threat_type, triggered_by=f"webhook:{source}")
+        # Does not wait for the notifications to be sent.
+        dispatcher.trigger(
+            threat_type, triggered_by=f"webhook:{source}", message=message,
+        )
         triggered += 1
 
     if triggered == 0:
