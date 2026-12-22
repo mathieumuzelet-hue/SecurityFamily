@@ -60,7 +60,7 @@ Alerts can be fired manually, via an external webhook, or automatically by the M
 
 ### [v0.6.5](https://github.com/mathieumuzelet-hue/SecurityFamily/releases/tag/v0.6.5) — 2026-04-14
 
-- **6 boutons drill** au lieu d'un seul — un bouton par type de menace (`button.shelter_drill_storm`, `_earthquake`, `_attack`, `_armed_conflict`, `_flood`, `_nuclear_chemical`). Permet de tester n'importe quel scénario depuis le dashboard.
+- **6 boutons drill** au lieu d'un seul — un bouton par type de menace (`button.drill_alert_exercice` (tempête), `button.drill_alert_earthquake_exercice`, `button.drill_alert_attack_exercice`, `button.drill_alert_armed_conflict_exercice`, `button.drill_alert_flood_exercice`, `button.drill_alert_nuclear_chemical_exercice`). Permet de tester n'importe quel scénario depuis le dashboard.
 - Cleanup interne : multi-entry safety, helpers DRY (`_geo`, `parse_iso8601` partagés), TTS choisit la personne la plus proche, annonce vocale non-bloquante, log des exceptions au shutdown.
 - _Six drill buttons (one per threat), internal cleanup, multi-entry safe, DRY helpers._
 
@@ -189,6 +189,8 @@ Toute alerte (service, bouton, webhook ou Météo-France) est envoyée à **tout
 
 - **« Je suis à l'abri »** : ce bouton de la notification confirme la personne (attribut `persons_safe` de `binary_sensor.alert`) et arrête ses relances. Seule la notification de l'alerte en cours est valable.
 - **Relances** : les autres sont relancés toutes les 5 minutes, 3 fois au plus après le premier envoi (réglable, 0 = aucune relance), avec l'abri recalculé selon leur position du moment.
+- **Exercices** : un exercice est refusé pendant une vraie alerte. Une vraie alerte, Météo-France comprise, remplace un exercice en cours.
+- **Voix** : sur les enceintes, avec un service `tts.*_say` s'il existe, sinon avec un moteur `tts.xxx` (`tts.speak`), de préférence en français. Le moteur peut être choisi dans les options.
 - **Fin d'alerte** : l'annulation arrête les relances et envoie une notification de fin.
 
 ### Relier chaque téléphone à sa personne
@@ -212,6 +214,8 @@ Every alert (service, button, webhook or Météo-France) is sent to **everyone t
 
 - **"Je suis à l'abri" (I'm safe):** this button confirms the person (`persons_safe` attribute of `binary_sensor.alert`) and stops their reminders. Only the notification of the current alert counts.
 - **Reminders:** the others are reminded every 5 minutes, at most 3 times after the first notification (configurable, 0 = none), with the shelter recomputed from their current position.
+- **Drills:** a drill is refused during a real alert. A real alert, including Météo-France, replaces a running drill.
+- **Voice:** on the speakers, with a `tts.*_say` service if there is one, otherwise with a `tts.xxx` engine (`tts.speak`), preferably in French. The engine can be chosen in the options.
 - **End of alert:** cancelling stops the reminders and sends an end notification.
 
 **Link each phone to its person:** in **Settings → People**, add the tracker of the Home Assistant app to each person. All linked phones are notified. Otherwise the phone is searched by name: `mobile_app_alice` for `person.alice`, or the only phone whose name contains the word `alice`. If none is found, a notification shows up in Home Assistant during the alert.
@@ -242,7 +246,7 @@ L'intégration regroupe toutes ses entités. Ouvre la carte de l'intégration po
 | `sensor.alert_type` | Type de menace courante (storm, flood...) | Adapter les notifications au type |
 | `button.trigger_alert` | Déclencher une alerte (tempête par défaut) | Bouton dashboard |
 | `button.cancel_alert` | Annuler l'alerte active | Bouton dashboard |
-| `button.shelter_drill_{threat}` | Déclencher un **exercice** par type de menace (v0.6.5) | 6 boutons : `_storm`, `_earthquake`, `_attack`, `_armed_conflict`, `_flood`, `_nuclear_chemical` |
+| `button.drill_alert_exercice` (tempête), `button.drill_alert_earthquake_exercice`, `button.drill_alert_attack_exercice`, `button.drill_alert_armed_conflict_exercice`, `button.drill_alert_flood_exercice`, `button.drill_alert_nuclear_chemical_exercice` | Déclencher un **exercice** par type de menace (v0.6.5) | Tester la réception sur chaque téléphone |
 
 ### Attributs utiles
 

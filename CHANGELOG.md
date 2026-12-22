@@ -32,12 +32,20 @@ it, then allow critical alerts on each phone (see the README).
   words and a single phone: some installs need to link the phone to the person.
 - Each notification replaces the previous one instead of piling up.
 - The webhook uses the optional `message` field, which was ignored.
+- Météo-France notifications start with the warning itself, for example
+  "Vigilance rouge canicule (75)".
+- A drill is refused, with an error, while a real alert is active.
+- The voice service option also accepts a `tts.xxx` engine.
 
 ### Fixed
 - The "I'm safe" button works. An old notification cannot confirm a new alert.
 - People without a position or a known shelter are alerted too, without a
   navigation link. The voice announcement no longer needs a shelter either.
 - Slow or failing routing, or one failing phone, no longer holds up the others.
+- A forgotten drill no longer hides a Météo-France alert, which now replaces it.
+- Voice announcements work with `tts.speak`, the only action of recent
+  installs: it was called without a speech engine, and refused.
+- The README gives the real entity ids of the drill buttons.
 - Two voice announcements in a row no longer leave the speakers at the alert
   volume.
 
