@@ -2,12 +2,23 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock, MagicMock
+import json
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
-from custom_components.shelter_finder.overpass import OverpassClient, build_overpass_query, _parse_element
+from custom_components.shelter_finder import overpass
+from custom_components.shelter_finder.cache import ShelterCache
+from custom_components.shelter_finder.const import USER_AGENT
+from custom_components.shelter_finder.coordinator import ShelterUpdateCoordinator
+from custom_components.shelter_finder.overpass import (
+    OverpassClient,
+    OverpassError,
+    _parse_element,
+    build_overpass_query,
+)
 
 SAMPLE_OVERPASS_RESPONSE = {
     "elements": [
@@ -93,3 +104,88 @@ def test_parse_element_no_name() -> None:
     result = _parse_element(element)
     assert result is not None
     assert result["name"] == "bunker"
+
+
+# --- v0.6.6: error pages must never be mistaken for "no shelters" -----------
+
+FIXTURES = Path(__file__).parent / "fixtures"
+EMPTY_WITH_REMARK = {
+    "elements": [],
+    "remark": 'runtime error: Query timed out in "query" at line 3 after 25 seconds.',
+}
+
+
+class HtmlResponse(MockResponse):
+    """HTTP 200 carrying the HTML error page of a real Overpass server."""
+
+    def __init__(self):
+        super().__init__(None)
+        self._text = (FIXTURES / "overpass_error.html").read_text(encoding="utf-8")
+
+    async def json(self, content_type=None):
+        return json.loads(self._text)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", [
+    HtmlResponse(),
+    MockResponse(EMPTY_WITH_REMARK),
+    MockResponse({"version": 0.6}),
+    MockResponse([]),
+])
+async def test_error_answer_falls_back_to_next_server(bad) -> None:
+    session = MagicMock()
+    session.post = MagicMock(side_effect=[bad, MockResponse(SAMPLE_OVERPASS_RESPONSE)])
+    shelters = await OverpassClient(session=session).fetch_shelters(48.85, 2.35, 2000)
+    assert len(shelters) == 3
+    assert session.post.call_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", [HtmlResponse(), MockResponse(EMPTY_WITH_REMARK)])
+async def test_error_answer_from_every_server_raises(bad) -> None:
+    session = MagicMock()
+    session.post = MagicMock(return_value=bad)
+    with pytest.raises(OverpassError):
+        await OverpassClient(session=session).fetch_shelters(48.85, 2.35, 2000)
+
+
+@pytest.mark.asyncio
+async def test_harmless_remark_is_accepted() -> None:
+    session = MagicMock()
+    session.post = MagicMock(return_value=MockResponse({"elements": [], "remark": "note"}))
+    assert await OverpassClient(session=session).fetch_shelters(48.85, 2.35, 2000) == []
+
+
+@pytest.mark.asyncio
+async def test_error_answer_is_not_cached(tmp_path) -> None:
+    session = MagicMock()
+    session.post = MagicMock(return_value=MockResponse(EMPTY_WITH_REMARK))
+    hass = MagicMock()
+    hass.states.get.return_value.attributes = {"latitude": 48.85, "longitude": 2.35}
+    hass.async_add_executor_job = AsyncMock(side_effect=lambda fn, *args: fn(*args))
+    cache = ShelterCache(tmp_path)
+    with patch("custom_components.shelter_finder.coordinator.DataUpdateCoordinator.__init__"):
+        coordinator = ShelterUpdateCoordinator(
+            hass=hass, cache=cache, overpass_client=OverpassClient(session=session),
+            persons=["person.alice"], search_radius=2000,
+        )
+    coordinator.hass = hass
+    with pytest.raises(UpdateFailed):
+        await coordinator._async_update_data()
+    assert cache.is_valid() is False
+
+
+@pytest.mark.asyncio
+async def test_requests_identify_the_integration() -> None:
+    session = MagicMock()
+    session.post = MagicMock(return_value=MockResponse(SAMPLE_OVERPASS_RESPONSE))
+    await OverpassClient(session=session).fetch_shelters(48.85, 2.35, 2000)
+    assert session.post.call_args.kwargs["headers"] == {"User-Agent": USER_AGENT}
+
+
+def test_user_agent_is_name_and_manifest_version() -> None:
+    manifest = json.loads(
+        (Path(overpass.__file__).parent / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert USER_AGENT == f"ShelterFinder-HomeAssistant/{manifest['version']}"

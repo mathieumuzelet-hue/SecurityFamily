@@ -4,6 +4,11 @@ from __future__ import annotations
 
 DOMAIN = "shelter_finder"
 
+# Must match manifest.json (checked by the tests).
+VERSION = "0.6.6"
+# Sent to every external service. No personal data in here.
+USER_AGENT = f"ShelterFinder-HomeAssistant/{VERSION}"
+
 # ---------------------------------------------------------------------------
 # Core config keys
 # ---------------------------------------------------------------------------
@@ -122,21 +127,24 @@ TRAVEL_SPEEDS = {
 # ---------------------------------------------------------------------------
 # v0.6 — FR-Alert providers (Sources & Rayon)
 # ---------------------------------------------------------------------------
-CONF_PROVIDER_GEORISQUES = "provider_georisques"
 CONF_PROVIDER_METEO_FRANCE = "provider_meteo_france"
 CONF_PROVIDER_POLL_INTERVAL = "provider_poll_interval"
 CONF_PROVIDER_MIN_SEVERITY = "provider_min_severity"
 CONF_PROVIDER_AUTO_CANCEL = "provider_auto_cancel"
-CONF_PROVIDER_ALERT_RADIUS_KM = "provider_alert_radius_km"
+CONF_METEO_FRANCE_API_KEY = "meteo_france_api_key"
+METEO_FRANCE_PORTAL_URL = "https://portail-api.meteofrance.fr/"
+CONF_DEPARTMENT = "department"  # optional, wins over the zone.home lookup
 
-DEFAULT_PROVIDER_GEORISQUES = False
 DEFAULT_PROVIDER_METEO_FRANCE = False
 DEFAULT_PROVIDER_POLL_INTERVAL = 60  # seconds
 PROVIDER_POLL_INTERVAL_MIN = 30
 PROVIDER_POLL_INTERVAL_MAX = 300
 DEFAULT_PROVIDER_MIN_SEVERITY = "severe"
 DEFAULT_PROVIDER_AUTO_CANCEL = True
-DEFAULT_PROVIDER_ALERT_RADIUS_KM = 10  # km
+
+# Removed in v0.6.6 (it lists permanent risks, not alerts). May still be
+# present in the options of older installs: ignored with a warning.
+CONF_REMOVED_GEORISQUES = "provider_georisques"
 
 SEVERITY_LEVELS = ["minor", "moderate", "severe", "extreme"]
 SEVERITY_RANK: dict[str, int] = {level: idx for idx, level in enumerate(SEVERITY_LEVELS)}
@@ -151,8 +159,15 @@ CONF_OSRM_TRANSPORT_MODE = "osrm_transport_mode"
 
 DEFAULT_OSRM_ENABLED = False
 DEFAULT_OSRM_MODE = "public"
-DEFAULT_OSRM_URL = "https://router.project-osrm.org"
 DEFAULT_OSRM_TRANSPORT_MODE = "walking"
+
+# Public servers. router.project-osrm.org only knows cars: it answers "foot"
+# requests with a driving route, so walking needs its own server.
+OSRM_PUBLIC_URLS = {
+    "walking": "https://routing.openstreetmap.de/routed-foot",
+    "driving": "https://router.project-osrm.org",
+}
+DEFAULT_OSRM_URL = OSRM_PUBLIC_URLS[DEFAULT_OSRM_TRANSPORT_MODE]
 
 OSRM_MODES = ["public", "self_hosted"]
 OSRM_TRANSPORT_MODES = ["walking", "driving"]

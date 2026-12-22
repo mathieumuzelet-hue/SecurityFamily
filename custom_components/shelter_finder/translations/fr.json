@@ -27,6 +27,7 @@
     "step": {
       "init": {
         "title": "Options Shelter Finder",
+        "description": "Les alertes automatiques utilisent la carte de vigilance Météo-France (métropole et Corse). Elles demandent une clé d'API gratuite : créez un compte sur {portal_url}, abonnez-vous à l'API vigilance (DPVigilance), puis générez un jeton de type « API Key ».",
         "data": {
           "search_radius": "Rayon de recherche (mètres)",
           "default_travel_mode": "Mode de déplacement par défaut",
@@ -34,9 +35,40 @@
           "cache_ttl": "Durée du cache (heures)",
           "adaptive_radius": "Rayon de recherche adaptatif",
           "re_notification_interval": "Intervalle de re-notification (minutes)",
-          "max_re_notifications": "Nombre maximum de re-notifications"
+          "max_re_notifications": "Nombre maximum de re-notifications",
+          "provider_meteo_france": "Alertes automatiques Météo-France",
+          "meteo_france_api_key": "Clé d'API Météo-France",
+          "department": "Département (facultatif)",
+          "provider_poll_interval": "Intervalle de vérification des alertes (secondes)",
+          "provider_min_severity": "Gravité minimale (severe = orange, extreme = rouge)",
+          "provider_auto_cancel": "Annuler automatiquement à la fin de l'alerte"
+        },
+        "data_description": {
+          "meteo_france_api_key": "Sans clé, aucune alerte automatique ne peut être reçue.",
+          "department": "Code comme 75 ou 2A. Laissez vide pour le trouver d'après la position de zone.home, alors envoyée à geo.api.gouv.fr."
         }
       }
+    },
+    "error": {
+      "invalid_department": "Département inconnu. Saisissez un code de métropole ou de Corse, comme 01, 75 ou 2A."
+    }
+  },
+  "issues": {
+    "alert_source_failing": {
+      "title": "Les alertes automatiques ne fonctionnent pas",
+      "description": "Les alertes Météo-France n'ont pas pu être reçues lors de plusieurs essais de suite : {error}.\n\nAucune nouvelle alerte automatique ne peut être déclenchée pour l'instant. Une alerte déjà en cours est conservée. Ce message disparaît quand la connexion est rétablie."
+    },
+    "alert_source_key_missing": {
+      "title": "Clé d'API Météo-France absente",
+      "description": "Les alertes Météo-France sont activées mais aucune clé d'API n'est saisie : aucune alerte automatique ne peut être reçue.\n\nCréez une clé gratuite sur {portal_url} et saisissez-la dans les options de Shelter Finder, ou désactivez cette source."
+    },
+    "alert_source_key_rejected": {
+      "title": "Clé d'API Météo-France refusée",
+      "description": "Météo-France a refusé la clé d'API : aucune alerte automatique ne peut être reçue. La clé est peut-être expirée, incomplète, ou sans abonnement à l'API vigilance.\n\nGénérez une nouvelle clé sur {portal_url} et saisissez-la dans les options de Shelter Finder."
+    },
+    "alert_source_key_expiring": {
+      "title": "La clé d'API Météo-France expire bientôt",
+      "description": "La clé d'API Météo-France expire le {date}. Après cette date, aucune alerte automatique ne sera reçue.\n\nGénérez une nouvelle clé sur {portal_url} et saisissez-la dans les options de Shelter Finder."
     }
   }
 }

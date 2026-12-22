@@ -14,25 +14,29 @@ from homeassistant.helpers.selector import (
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
 )
 
+from .alert_providers.meteo_france import normalize_api_key
 from .const import (
     CONF_ADAPTIVE_RADIUS,
     CONF_CACHE_TTL,
     CONF_CUSTOM_OSM_TAGS,
     CONF_DEFAULT_TRAVEL_MODE,
+    CONF_DEPARTMENT,
     CONF_ENABLED_THREATS,
     CONF_LANGUAGE,
     CONF_MAX_RE_NOTIFICATIONS,
+    CONF_METEO_FRANCE_API_KEY,
     CONF_OSRM_ENABLED,
     CONF_OSRM_MODE,
     CONF_OSRM_TRANSPORT_MODE,
     CONF_OSRM_URL,
     CONF_OVERPASS_URL,
     CONF_PERSONS,
-    CONF_PROVIDER_ALERT_RADIUS_KM,
     CONF_PROVIDER_AUTO_CANCEL,
-    CONF_PROVIDER_GEORISQUES,
     CONF_PROVIDER_METEO_FRANCE,
     CONF_PROVIDER_MIN_SEVERITY,
     CONF_PROVIDER_POLL_INTERVAL,
@@ -51,9 +55,7 @@ from .const import (
     DEFAULT_OSRM_TRANSPORT_MODE,
     DEFAULT_OSRM_URL,
     DEFAULT_OVERPASS_URL,
-    DEFAULT_PROVIDER_ALERT_RADIUS_KM,
     DEFAULT_PROVIDER_AUTO_CANCEL,
-    DEFAULT_PROVIDER_GEORISQUES,
     DEFAULT_PROVIDER_METEO_FRANCE,
     DEFAULT_PROVIDER_MIN_SEVERITY,
     DEFAULT_PROVIDER_POLL_INTERVAL,
@@ -65,6 +67,7 @@ from .const import (
     DEFAULT_TTS_SERVICE,
     DEFAULT_TTS_VOLUME,
     DOMAIN,
+    METEO_FRANCE_PORTAL_URL,
     OSRM_MODES,
     OSRM_TRANSPORT_MODES,
     PROVIDER_POLL_INTERVAL_MAX,
@@ -73,6 +76,7 @@ from .const import (
     THREAT_TYPES,
     TRAVEL_MODES,
 )
+from .department import normalize_department
 
 
 class ShelterFinderConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -164,11 +168,22 @@ class ShelterFinderOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Step 1 — Sources & Rayon."""
-        if user_input is not None:
-            self._options.update(user_input)
-            return await self.async_step_routing()
-
+        errors: dict[str, str] = {}
         cur = self._current()
+        if user_input is not None:
+            values = dict(user_input)
+            api_key = normalize_api_key(values.pop(CONF_METEO_FRANCE_API_KEY, None))
+            raw_department = (values.pop(CONF_DEPARTMENT, None) or "").strip()
+            department = normalize_department(raw_department)
+            if api_key:
+                values[CONF_METEO_FRANCE_API_KEY] = api_key
+            if department:
+                values[CONF_DEPARTMENT] = department
+            if not raw_department or department:
+                self._options.update(values)
+                return await self.async_step_routing()
+            errors[CONF_DEPARTMENT] = "invalid_department"
+            cur = {**values, CONF_DEPARTMENT: raw_department}
 
         schema = vol.Schema({
             vol.Required(
@@ -184,13 +199,19 @@ class ShelterFinderOptionsFlow(OptionsFlow):
                 default=cur.get(CONF_CACHE_TTL, DEFAULT_CACHE_TTL),
             ): vol.All(int, vol.Range(min=1, max=168)),
             vol.Required(
-                CONF_PROVIDER_GEORISQUES,
-                default=cur.get(CONF_PROVIDER_GEORISQUES, DEFAULT_PROVIDER_GEORISQUES),
-            ): bool,
-            vol.Required(
                 CONF_PROVIDER_METEO_FRANCE,
                 default=cur.get(CONF_PROVIDER_METEO_FRANCE, DEFAULT_PROVIDER_METEO_FRANCE),
             ): bool,
+            # Suggested values, not defaults: a default would come back when
+            # the user clears the field.
+            vol.Optional(
+                CONF_METEO_FRANCE_API_KEY,
+                description={"suggested_value": cur.get(CONF_METEO_FRANCE_API_KEY)},
+            ): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+            vol.Optional(
+                CONF_DEPARTMENT,
+                description={"suggested_value": cur.get(CONF_DEPARTMENT)},
+            ): TextSelector(),
             vol.Required(
                 CONF_PROVIDER_POLL_INTERVAL,
                 default=cur.get(CONF_PROVIDER_POLL_INTERVAL, DEFAULT_PROVIDER_POLL_INTERVAL),
@@ -203,13 +224,14 @@ class ShelterFinderOptionsFlow(OptionsFlow):
                 CONF_PROVIDER_AUTO_CANCEL,
                 default=cur.get(CONF_PROVIDER_AUTO_CANCEL, DEFAULT_PROVIDER_AUTO_CANCEL),
             ): bool,
-            vol.Required(
-                CONF_PROVIDER_ALERT_RADIUS_KM,
-                default=cur.get(CONF_PROVIDER_ALERT_RADIUS_KM, DEFAULT_PROVIDER_ALERT_RADIUS_KM),
-            ): vol.All(vol.Coerce(float), vol.Range(min=1.0, max=200.0)),
         })
 
-        return self.async_show_form(step_id="init", data_schema=schema)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"portal_url": METEO_FRANCE_PORTAL_URL},
+        )
 
     # ---------------------------------------------------------------- step 2
     async def async_step_routing(

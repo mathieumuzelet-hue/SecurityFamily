@@ -7,12 +7,10 @@ import custom_components.shelter_finder.const as const
 
 def test_v06_conf_keys_exist() -> None:
     # Sources & Rayon
-    assert const.CONF_PROVIDER_GEORISQUES == "provider_georisques"
     assert const.CONF_PROVIDER_METEO_FRANCE == "provider_meteo_france"
     assert const.CONF_PROVIDER_POLL_INTERVAL == "provider_poll_interval"
     assert const.CONF_PROVIDER_MIN_SEVERITY == "provider_min_severity"
     assert const.CONF_PROVIDER_AUTO_CANCEL == "provider_auto_cancel"
-    assert const.CONF_PROVIDER_ALERT_RADIUS_KM == "provider_alert_radius_km"
     # Routage
     assert const.CONF_OSRM_ENABLED == "osrm_enabled"
     assert const.CONF_OSRM_MODE == "osrm_mode"
@@ -31,7 +29,7 @@ def test_v06_defaults_exist() -> None:
     assert const.DEFAULT_PROVIDER_POLL_INTERVAL == 60
     assert const.DEFAULT_PROVIDER_MIN_SEVERITY == "severe"
     assert const.DEFAULT_PROVIDER_AUTO_CANCEL is True
-    assert const.DEFAULT_OSRM_URL == "https://router.project-osrm.org"
+    assert const.DEFAULT_OSRM_URL == "https://routing.openstreetmap.de/routed-foot"
     assert const.DEFAULT_OSRM_MODE == "public"
     assert const.DEFAULT_OSRM_TRANSPORT_MODE == "walking"
     assert const.DEFAULT_TTS_VOLUME == 0.8

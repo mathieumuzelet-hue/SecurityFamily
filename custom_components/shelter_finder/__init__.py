@@ -18,7 +18,6 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .alert_coordinator import AlertCoordinator
 from .alert_provider_manager import AlertProviderManager
-from .alert_providers.georisques import GeorisquesProvider
 from .alert_providers.meteo_france import MeteoFranceProvider
 from .cache import ShelterCache
 from .const import (
@@ -27,19 +26,20 @@ from .const import (
     CONF_CACHE_TTL,
     CONF_CUSTOM_OSM_TAGS,
     CONF_DEFAULT_TRAVEL_MODE,
+    CONF_DEPARTMENT,
     CONF_MAX_RE_NOTIFICATIONS,
+    CONF_METEO_FRANCE_API_KEY,
     CONF_OSRM_ENABLED,
     CONF_OSRM_MODE,
     CONF_OSRM_URL,
     CONF_OVERPASS_URL,
     CONF_PERSONS,
-    CONF_PROVIDER_ALERT_RADIUS_KM,
     CONF_PROVIDER_AUTO_CANCEL,
-    CONF_PROVIDER_GEORISQUES,
     CONF_PROVIDER_METEO_FRANCE,
     CONF_PROVIDER_MIN_SEVERITY,
     CONF_PROVIDER_POLL_INTERVAL,
     CONF_RE_NOTIFICATION_INTERVAL,
+    CONF_REMOVED_GEORISQUES,
     CONF_SEARCH_RADIUS,
     CONF_OSRM_TRANSPORT_MODE,
     CONF_TTS_ENABLED,
@@ -69,8 +69,9 @@ from .const import (
     THREAT_TYPES,
 )
 from .coordinator import ShelterUpdateCoordinator
+from .department import DepartmentResolver
 from .overpass import OverpassClient
-from .routing import RoutingService
+from .routing import RoutingService, is_public_osrm_url, resolve_osrm_url
 from .tts_service import TTSService, build_shelters_by_person
 from .webhook import async_handle_webhook
 
@@ -109,34 +110,61 @@ def _build_alert_provider_manager(
     config: dict,
     alert_coordinator: AlertCoordinator,
     trigger_callback,
+    cancel_callback=None,
+    entry_id: str = "",
 ) -> AlertProviderManager | None:
     """Build the FR-Alert manager from config; returns None if no provider is enabled."""
+    if config.get(CONF_REMOVED_GEORISQUES):
+        _LOGGER.warning(
+            "The Georisques source was removed in v0.6.6 (it lists permanent "
+            "risks, not alerts) and is ignored. Enable Meteo-France in the "
+            "options to receive automatic alerts; saving the options clears "
+            "this warning"
+        )
+
     providers = []
-    if config.get(CONF_PROVIDER_GEORISQUES, False):
-        providers.append(GeorisquesProvider(session=session))
     if config.get(CONF_PROVIDER_METEO_FRANCE, False):
-        providers.append(MeteoFranceProvider(session=session))
+        providers.append(MeteoFranceProvider(
+            session=session,
+            api_key=config.get(CONF_METEO_FRANCE_API_KEY),
+            department_resolver=DepartmentResolver(session, config.get(CONF_DEPARTMENT)),
+        ))
     if not providers:
         return None
 
     raw_interval = int(config.get(CONF_PROVIDER_POLL_INTERVAL, DEFAULT_PROVIDER_POLL_INTERVAL))
     polling_interval = max(PROVIDER_POLL_INTERVAL_MIN, min(PROVIDER_POLL_INTERVAL_MAX, raw_interval))
 
-    # Default alert radius = same as shelter search radius (converted to km)
-    search_radius_m = config.get(CONF_SEARCH_RADIUS, DEFAULT_RADIUS)
-    default_radius_km = float(search_radius_m) / 1000.0
-    radius_km = float(config.get(CONF_PROVIDER_ALERT_RADIUS_KM, default_radius_km))
-
     return AlertProviderManager(
         hass=hass,
         providers=providers,
         alert_coordinator=alert_coordinator,
         trigger_callback=trigger_callback,
+        cancel_callback=cancel_callback,
+        entry_id=entry_id,
         polling_interval=polling_interval,
-        radius_km=radius_km,
         auto_cancel=bool(config.get(CONF_PROVIDER_AUTO_CANCEL, DEFAULT_PROVIDER_AUTO_CANCEL)),
         min_severity=config.get(CONF_PROVIDER_MIN_SEVERITY, DEFAULT_PROVIDER_MIN_SEVERITY),
     )
+
+
+def _correct_public_osrm_url(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Store the public OSRM server matching the transport mode.
+
+    Up to v0.6.5 the car-only server was saved for walking too.
+    """
+    config = {**entry.data, **entry.options}
+    stored = config.get(CONF_OSRM_URL)
+    if not stored:
+        return
+    url = resolve_osrm_url(
+        stored, config.get(CONF_OSRM_TRANSPORT_MODE, DEFAULT_OSRM_TRANSPORT_MODE),
+    )
+    if url != stored:
+        _LOGGER.info("Public OSRM server changed from %s to %s", stored, url)
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_OSRM_URL: url},
+        )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -144,6 +172,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})
     await _register_frontend(hass)
 
+    _correct_public_osrm_url(hass, entry)
     config = {**entry.data, **entry.options}
     persons = config.get(CONF_PERSONS, [])
     search_radius = config.get(CONF_SEARCH_RADIUS, DEFAULT_RADIUS)
@@ -161,16 +190,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     session = async_get_clientsession(hass)
 
     osrm_enabled = config.get(CONF_OSRM_ENABLED, DEFAULT_OSRM_ENABLED)
-    osrm_url = config.get(CONF_OSRM_URL, DEFAULT_OSRM_URL)
     osrm_mode = config.get(CONF_OSRM_MODE, DEFAULT_OSRM_MODE)
     osrm_transport = config.get(CONF_OSRM_TRANSPORT_MODE, DEFAULT_OSRM_TRANSPORT_MODE)
+    osrm_url = resolve_osrm_url(config.get(CONF_OSRM_URL) or DEFAULT_OSRM_URL, osrm_transport)
 
     # Safety net: warn if the declared OSRM mode doesn't match the URL shape.
     # The mode is informational (selected in OptionsFlow "Routage") but the
     # actual routing is driven by the URL. A mismatch usually means the user
     # switched mode without updating the URL (or vice versa).
     if osrm_enabled:
-        url_is_public_default = osrm_url.rstrip("/") == DEFAULT_OSRM_URL.rstrip("/")
+        url_is_public_default = is_public_osrm_url(osrm_url)
         if osrm_mode == "self_hosted" and url_is_public_default:
             _LOGGER.warning(
                 "Shelter Finder: OSRM mode is 'self_hosted' but URL is still the "
@@ -248,10 +277,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         config=config,
         alert_coordinator=alert_coordinator,
         trigger_callback=_on_provider_trigger,
+        cancel_callback=lambda: _notify_coordinators(hass),
+        entry_id=entry.entry_id,
     )
     hass.data[DOMAIN][entry.entry_id]["alert_provider_manager"] = provider_manager
-    if provider_manager is not None:
-        await provider_manager.async_start()
 
     if not hass.services.has_service(DOMAIN, "trigger_alert"):
         _register_services(hass)
@@ -263,6 +292,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.debug("Webhook %s already registered, skipping", webhook_id)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    if provider_manager is not None:
+        await provider_manager.async_start()
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
 
     # Onboarding notification
     shelter_count = len(coordinator.data) if coordinator.data else 0
@@ -283,6 +316,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     return True
+
+
+async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Apply new options at once instead of at the next restart."""
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

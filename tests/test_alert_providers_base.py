@@ -19,15 +19,14 @@ def test_gouv_alert_construction():
         severity="severe",
         title="Crue de la Seine",
         message="Inondation imminente",
-        source="georisques",
-        zone_lat=48.85,
-        zone_lon=2.35,
+        source="meteo_france",
         starts_at=datetime(2026, 4, 14, 10, 0, tzinfo=timezone.utc),
         expires_at=None,
     )
     assert alert.alert_id == "gr-42"
     assert alert.threat_type == "flood"
-    assert alert.source == "georisques"
+    assert alert.source == "meteo_france"
+    assert alert.event_key == "gr-42"
 
 
 def test_meets_min_severity_true():
@@ -56,10 +55,10 @@ async def test_concrete_subclass_works():
     class _Stub(AlertProvider):
         source_name = "stub"
 
-        async def async_fetch_alerts(self, lat, lon, radius_km):
+        async def async_fetch_alerts(self, lat, lon):
             return []
 
     stub = _Stub()
-    result = await stub.async_fetch_alerts(48.85, 2.35, 5.0)
+    result = await stub.async_fetch_alerts(48.85, 2.35)
     assert result == []
     assert stub.source_name == "stub"

@@ -13,13 +13,18 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .alert_coordinator import AlertCoordinator
 from .const import DOMAIN
 from .coordinator import ShelterUpdateCoordinator
+from .source_health import SourceHealth, SourceStatus
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     data = hass.data[DOMAIN][entry.entry_id]
     coordinator = data["coordinator"]
     alert_coordinator = data["alert_coordinator"]
-    async_add_entities([ShelterAlertBinarySensor(coordinator, alert_coordinator)])
+    manager = data.get("alert_provider_manager")
+    async_add_entities([
+        ShelterAlertBinarySensor(coordinator, alert_coordinator),
+        AlertSourceProblemBinarySensor(entry.entry_id, manager.health if manager else None),
+    ])
 
 
 class ShelterAlertBinarySensor(CoordinatorEntity, BinarySensorEntity):
@@ -54,4 +59,44 @@ class ShelterAlertBinarySensor(CoordinatorEntity, BinarySensorEntity):
             "drill": bool(ac.is_drill),
             "shelters": shelter_list,
             "shelter_count": len(shelter_list),
+        }
+
+
+class AlertSourceProblemBinarySensor(BinarySensorEntity):
+    """On when automatic alerts cannot be received.
+
+    Unknown when no source is enabled or before the first poll. Independent
+    from the shelter coordinator, whose own failures would hide this one.
+    """
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_name = "Alert source problem"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(self, entry_id: str, health: SourceHealth | None) -> None:
+        self._attr_unique_id = f"{entry_id}_alert_source_problem"
+        self._health = health
+
+    async def async_added_to_hass(self) -> None:
+        if self._health is not None:
+            self.async_on_remove(self._health.async_add_listener(self.async_write_ha_state))
+
+    @property
+    def is_on(self) -> bool | None:
+        status = self._health.worst if self._health else None
+        return None if status is None else status.consecutive_failures > 0
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        status = self._health.worst if self._health else None
+        if status is None:
+            status = SourceStatus("")
+        return {
+            "source": status.source or None,
+            "department": status.department,
+            "last_success": status.last_success and status.last_success.isoformat(),
+            "last_error": status.last_error,
+            "last_error_at": status.last_error_at and status.last_error_at.isoformat(),
+            "consecutive_failures": status.consecutive_failures,
         }

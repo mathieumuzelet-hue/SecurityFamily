@@ -36,3 +36,28 @@ def test_eta_unknown_mode_defaults_walking() -> None:
     eta_unknown = calculate_eta_minutes(1400, "jetpack")
     eta_walking = calculate_eta_minutes(1400, "walking")
     assert eta_unknown == eta_walking
+
+
+def test_public_walking_server_is_really_pedestrian() -> None:
+    from custom_components.shelter_finder.routing import resolve_osrm_url
+
+    foot = "https://routing.openstreetmap.de/routed-foot"
+    car = "https://router.project-osrm.org"
+    assert resolve_osrm_url(car, "walking") == foot
+    assert resolve_osrm_url("http://router.project-osrm.org/", "walking") == foot
+    assert resolve_osrm_url(foot, "walking") == foot
+    assert resolve_osrm_url(foot, "driving") == car
+    assert resolve_osrm_url(car, "driving") == car
+
+
+def test_other_servers_are_left_alone() -> None:
+    from custom_components.shelter_finder.routing import resolve_osrm_url
+
+    for url in (
+        "http://192.0.2.10:5000",
+        "https://osrm.example.org/router.project-osrm.org",
+        "https://routing.openstreetmap.de/routed-car",
+        "http://[malformed",
+    ):
+        assert resolve_osrm_url(url, "walking") == url
+        assert resolve_osrm_url(url, "driving") == url

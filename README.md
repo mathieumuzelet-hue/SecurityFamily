@@ -14,21 +14,37 @@
 
 **Shelter Finder** est une intégration Home Assistant qui localise les abris proches de chaque membre du foyer et les guide vers le plus sûr en cas d'urgence (tempête, séisme, attaque, inondation, risque nucléaire/chimique, conflit armé).
 
-L'intégration combine la cartographie ouverte (OpenStreetMap via Overpass), un routage piéton réel (OSRM) et les flux d'alerte du gouvernement français (Georisques + Vigilance Meteo France) pour fournir, pour chaque personne, un capteur « meilleur abri » à jour en temps réel, avec distance et temps de marche.
+L'intégration combine la cartographie ouverte (OpenStreetMap via Overpass), un routage piéton réel (OSRM) et la vigilance officielle de Météo-France pour fournir, pour chaque personne, un capteur « meilleur abri » à jour en temps réel, avec distance et temps de marche.
 
-Elle peut être déclenchée manuellement, via webhook externe, ou automatiquement par les providers FR-Alert.
+Elle peut être déclenchée manuellement, via webhook externe, ou automatiquement par la vigilance Météo-France (clé d'API gratuite nécessaire).
+
+> **⚠️ Versions 0.6.0 à 0.6.5 : les alertes automatiques ne fonctionnaient pas.** L'adresse Météo-France utilisée n'existe plus, la source Géorisques ne donne pas d'alertes, et le filtre de distance écartait presque tous les foyers, le tout sans aucun message d'erreur. Mettez à jour en 0.6.6 **et saisissez une clé Météo-France** ([mode d'emploi](#alertes-automatiques-météo-france)), sinon aucune alerte automatique ne sera reçue.
+>
+> Cette intégration est une aide. Elle ne remplace pas les alertes officielles (FR-Alert, sirènes, consignes des autorités).
 
 ## English
 
 **Shelter Finder** is a Home Assistant custom integration that locates nearby shelters for every household member and guides them to the safest one during emergencies (storm, earthquake, attack, flood, nuclear/chemical, armed conflict).
 
-It combines open mapping (OpenStreetMap via Overpass), real pedestrian routing (OSRM), and French government alert feeds (Georisques + Meteo France Vigilance) to provide a per-person "best shelter" sensor kept live with distance and walking time.
+It combines open mapping (OpenStreetMap via Overpass), real pedestrian routing (OSRM), and the official Météo-France weather warnings to provide a per-person "best shelter" sensor kept live with distance and walking time.
 
-Alerts can be fired manually, via an external webhook, or automatically by the FR-Alert providers.
+Alerts can be fired manually, via an external webhook, or automatically by the Météo-France warnings (free API key required).
+
+> **⚠️ Versions 0.6.0 to 0.6.5: automatic alerts did not work.** The Météo-France address they used no longer exists, the Géorisques source does not provide alerts, and the distance filter excluded almost every home, all without any error message. Update to 0.6.6 **and enter a Météo-France key** ([how to](#automatic-alerts-météo-france)), otherwise no automatic alert will be received.
+>
+> This integration is a help. It does not replace official alerts (FR-Alert, sirens, instructions from the authorities).
 
 ---
 
 ## Version highlights
+
+### v0.6.6
+
+- **Alertes automatiques réparées** : API officielle Météo-France (clé gratuite à saisir dans les options), correspondance par département, déclenchement seulement quand la vigilance est en vigueur.
+- **Pannes visibles** : capteur `binary_sensor.alert_source_problem` et message dans Réparations. Une panne n'annule plus une alerte en cours.
+- **Géorisques retiré** : cette source liste les risques permanents d'une commune, pas des alertes.
+- **Trajets à pied** : le serveur public utilisé renvoyait des trajets en voiture ; il est remplacé par un vrai serveur piéton.
+- _Automatic alerts repaired (official Météo-France API, free key required), visible source failures, Géorisques removed, real walking routes._
 
 ### [v0.6.5](https://github.com/mathieumuzelet-hue/SecurityFamily/releases/tag/v0.6.5) — 2026-04-14
 
@@ -60,7 +76,7 @@ Alerts can be fired manually, via an external webhook, or automatically by the F
 - **Routage OSRM réel** avec fallback haversine automatique, cache LRU 5 min et pré-filtre top-N (#9)
 - **Mode exercice** — service `shelter_finder.trigger_alert` accepte `drill: true`, bannière jaune "EXERCICE", préfixe `[EXERCICE]` sur les push, préfixe vocal "Ceci est un exercice." (#10)
 - **Annonces vocales TTS** — lecture automatique en français sur les media_player (auto-détection du service TTS, sauvegarde/restauration du volume) (#11)
-- **Providers FR-Alert** — polling automatique de Georisques (inondations, séismes, risques industriels) et Meteo France Vigilance (tempêtes, inondations). Déclenche un alert Shelter Finder si la zone de menace recoupe le rayon configuré (#13)
+- **Providers FR-Alert** _(non fonctionnels jusqu'à la v0.6.6, Géorisques retiré depuis)_ — polling automatique de Georisques (inondations, séismes, risques industriels) et Meteo France Vigilance (tempêtes, inondations). Déclenche un alert Shelter Finder si la zone de menace recoupe le rayon configuré (#13)
 - **OptionsFlow 4 étapes** — Sources · Routage · Notifications · Avancé (#8)
 
 ### [v0.5.0](https://github.com/mathieumuzelet-hue/SecurityFamily/releases/tag/v0.5.0) et antérieurs
@@ -101,10 +117,55 @@ Redémarrer HA, puis ajouter l'intégration via Paramètres.
 
 | Page | Contenu |
 |---|---|
-| **Sources & Rayon** | Rayon adaptatif, URL Overpass, TTL cache, **providers Georisques / Meteo France**, intervalle de polling (30–300s), sévérité minimum, auto-annulation |
+| **Sources & Rayon** | Rayon adaptatif, URL Overpass, TTL cache, **alertes Météo-France** (clé d'API, département), intervalle de polling (30–300s), sévérité minimum, auto-annulation |
 | **Routage** | Activer OSRM, serveur public / self-hosted, mode piéton / voiture |
 | **Notifications** | Intervalle de re-notification, **annonces vocales TTS**, service TTS, media_player cibles, volume |
 | **Avancé** | Tags OSM custom, URL Overpass override |
+
+Les changements d'options s'appliquent aussitôt, sans redémarrage.
+
+---
+
+## Alertes automatiques Météo-France
+
+_English version [below](#automatic-alerts-météo-france)._
+
+### Obtenir la clé (gratuite)
+
+1. Créer un compte sur [portail-api.meteofrance.fr](https://portail-api.meteofrance.fr/)
+2. S'abonner à l'API de vigilance (**DPVigilance**)
+3. Générer un jeton de type **API Key** et le copier en entier (environ 1 500 caractères)
+4. Dans Home Assistant : **Shelter Finder → Configurer → première page**, activer les alertes Météo-France et coller la clé
+
+La clé a une durée de vie limitée (un an par exemple). Un message apparaît dans **Paramètres → Réparations** 30 jours avant son expiration.
+
+### Ce qui déclenche une alerte
+
+- Couverture : métropole et Corse. L'outre-mer n'est pas pris en charge.
+- Vent, orages, neige-verglas et canicule → menace `storm`. Pluie-inondation et crues → menace `flood`. Grand froid, avalanches et vagues-submersion ne sont pas pris en charge.
+- Gravité minimale : `severe` = vigilance orange (par défaut), `extreme` = rouge, `minor` = jaune.
+- Seule la vigilance en vigueur **maintenant** compte, jamais celle annoncée pour plus tard.
+- La carte est téléchargée au plus une fois toutes les 5 minutes.
+
+### Département et vie privée
+
+Le département est trouvé d'après la position de `zone.home`, **envoyée à [geo.api.gouv.fr](https://geo.api.gouv.fr)** (service public français), une fois par démarrage puis à chaque changement de position. Pour ne rien envoyer, remplir l'option **Département** (`75`, `2A`...).
+
+### Savoir si ça marche
+
+`binary_sensor.alert_source_problem` est `off` quand la source répond, `on` quand elle est en panne, et `unknown` si aucune source n'est activée. Ses attributs donnent le département surveillé, la dernière réussite et la dernière erreur. Un message apparaît aussi dans **Réparations** après 3 échecs de suite, ou tout de suite si la clé est absente ou refusée. Pendant une panne, une alerte en cours est conservée.
+
+## Automatic alerts (Météo-France)
+
+**Get the free key:** create an account on [portail-api.meteofrance.fr](https://portail-api.meteofrance.fr/), subscribe to the vigilance API (**DPVigilance**), generate an **API Key** token and copy all of it (about 1,500 characters). In Home Assistant, open **Shelter Finder → Configure → first page**, turn on the Météo-France alerts and paste the key. Keys expire (after one year for example): a message shows up in **Settings → Repairs** 30 days before.
+
+**What raises an alert:** mainland France and Corsica only. Wind, thunderstorms, snow/ice and heat waves raise a `storm`; rain and river floods raise a `flood`. Extreme cold, avalanches and coastal flooding are not supported. The default minimum severity is `severe` (orange); `extreme` is red. Only warnings in force **now** count, never those announced for later. The map is downloaded at most every 5 minutes.
+
+**Department and privacy:** the department is found from the position of `zone.home`, which is **sent to [geo.api.gouv.fr](https://geo.api.gouv.fr)** (French public service) once per start and whenever it changes. Fill in the **Department** option (`75`, `2A`...) to send nothing.
+
+**Is it working?** `binary_sensor.alert_source_problem` is `off` when the source answers, `on` when it fails and `unknown` when no source is enabled. Its attributes give the department, the last success and the last error. A message also shows up in **Repairs** after 3 failures in a row, or at once if the key is missing or refused. An active alert is kept during an outage.
+
+**Géorisques was removed:** it lists the permanent risks of a town, not alerts. Installs that had it enabled keep working, the option is ignored.
 
 ---
 
@@ -124,6 +185,7 @@ L'intégration regroupe toutes ses entités. Ouvre la carte de l'intégration po
 | `sensor.{person}_shelter_distance` | Distance (m) vers l'abri recommandé | Automation : "si distance > 5000m, notifier" |
 | `sensor.{person}_shelter_eta` | Temps de trajet estimé (min) | Affichage sur dashboard |
 | `binary_sensor.alert` | `on` si une alerte est active | Trigger pour automations d'urgence |
+| `binary_sensor.alert_source_problem` | `on` si les alertes automatiques ne peuvent pas être reçues (v0.6.6) | Être prévenu d'une panne |
 | `sensor.alert_type` | Type de menace courante (storm, flood...) | Adapter les notifications au type |
 | `button.trigger_alert` | Déclencher une alerte (tempête par défaut) | Bouton dashboard |
 | `button.cancel_alert` | Annuler l'alerte active | Bouton dashboard |
@@ -141,7 +203,7 @@ Le sensor `sensor.{person}_shelter_nearest` expose en attributs :
 Le `binary_sensor.alert` expose :
 - `threat_type` — type de menace
 - `triggered_at` — timestamp de déclenchement
-- `triggered_by` — `"manual"`, `"webhook"`, `"georisques"`, `"meteo_france"` (v0.6)
+- `triggered_by` — `"service"`, `"button"`, `"webhook:<source>"` ou `"provider:meteo_france"`
 - `drill` — `true` si mode exercice (v0.6)
 - `persons_safe` — liste des personnes ayant confirmé être en sécurité
 

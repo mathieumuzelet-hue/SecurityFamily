@@ -7,7 +7,7 @@ from typing import Any
 
 import aiohttp
 
-from .const import DEFAULT_OSM_TAGS, DEFAULT_OVERPASS_URL, OSM_TAG_TO_SHELTER_TYPE
+from .const import DEFAULT_OSM_TAGS, DEFAULT_OVERPASS_URL, OSM_TAG_TO_SHELTER_TYPE, USER_AGENT
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -69,6 +69,24 @@ FALLBACK_OVERPASS_URLS = [
 ]
 
 
+class OverpassError(Exception):
+    """The server answered, but not with a usable result."""
+
+
+def _extract_elements(data: Any) -> list[dict[str, Any]]:
+    """Return the elements of an answer, or raise if it reports a failure.
+
+    Overpass reports runtime errors (timeout, out of memory...) with HTTP 200,
+    an empty or partial list and a `remark`: that is not "no shelters here".
+    """
+    if not isinstance(data, dict) or not isinstance(data.get("elements"), list):
+        raise OverpassError("unexpected answer format")
+    remark = str(data.get("remark") or "")
+    if "error" in remark.lower():
+        raise OverpassError(remark)
+    return data["elements"]
+
+
 class OverpassClient:
     def __init__(self, session: aiohttp.ClientSession, url: str = DEFAULT_OVERPASS_URL, tags: list[str] | None = None) -> None:
         self._session = session
@@ -90,10 +108,19 @@ class OverpassClient:
         raise last_error
 
     async def _fetch_from_url(self, url: str, query: str) -> list[dict[str, Any]]:
-        async with self._session.post(url, data={"data": query}, timeout=aiohttp.ClientTimeout(total=30)) as resp:
+        async with self._session.post(
+            url,
+            data={"data": query},
+            headers={"User-Agent": USER_AGENT},
+            timeout=aiohttp.ClientTimeout(total=30),
+        ) as resp:
             resp.raise_for_status()
-            data = await resp.json(content_type=None)
-        elements = data.get("elements", [])
+            try:
+                data = await resp.json(content_type=None)
+            except ValueError as err:
+                # Some servers send an HTML error page with HTTP 200.
+                raise OverpassError("answer is not JSON") from err
+        elements = _extract_elements(data)
         shelters = []
         for element in elements:
             parsed = _parse_element(element)
