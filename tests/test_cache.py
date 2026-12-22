@@ -105,6 +105,15 @@ def test_old_file_is_outdated_and_loses_what_cannot_be_checked(
     assert cache.load_stale() == [OLD_LIST[2]]
 
 
+@pytest.mark.parametrize(("old", "expected"), [(OLD_LIST[:2], None), ([], [])])
+def test_old_file_with_nothing_left_is_no_list(
+    cache: ShelterCache, cache_dir: Path, old, expected,
+) -> None:
+    (cache_dir / "shelter_finder_cache.json").write_text(json.dumps(old), encoding="utf-8")
+    assert cache.load_stale() == expected
+    assert cache.load() == []
+
+
 @pytest.mark.parametrize("content", [
     "{", "3", '{"shelters": []}', '{"version": 3, "shelters": []}', '{"version": 2}',
 ])

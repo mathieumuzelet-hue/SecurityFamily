@@ -64,10 +64,12 @@ class ShelterCache:
             _LOGGER.warning("Cache file unreadable, ignoring it")
             return None
         if isinstance(data, list):
-            return [
+            kept = [
                 s for s in data
                 if isinstance(s, dict) and s.get("shelter_type") not in UNCHECKABLE_V1_TYPES
             ]
+            # Nothing left says nothing about the places around: no list yet.
+            return None if data and not kept else kept
         if not isinstance(data, dict) or data.get("version") != CACHE_VERSION:
             return None
         shelters = data.get("shelters")

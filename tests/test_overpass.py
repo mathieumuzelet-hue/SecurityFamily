@@ -58,7 +58,7 @@ def test_build_overpass_query() -> None:
     assert 'nwr["amenity"="shelter"](around:2000,48.85,2.35);' in query
     assert 'nwr["building"="bunker"](around:2000,48.85,2.35);' in query
     assert "[out:json]" in query
-    assert query.endswith("out bb;")
+    assert query.endswith("out tags bb;")
 
 def test_build_overpass_query_wildcard() -> None:
     tags = ["shelter_type=*"]
@@ -69,6 +69,16 @@ def test_build_overpass_query_wildcard() -> None:
 def test_build_overpass_query_two_conditions() -> None:
     query = build_overpass_query(48.85, 2.35, 2000, ["amenity=parking&parking=underground"])
     assert 'nwr["amenity"="parking"]["parking"="underground"](around:2000,48.85,2.35);' in query
+
+
+@pytest.mark.parametrize("tags", [["=bunker"], ["&", " =x "]])
+async def test_no_usable_custom_tag_is_an_error_not_an_empty_list(tags) -> None:
+    session = MagicMock()
+    client = OverpassClient(session=session, tags=tags)
+    with pytest.raises(OverpassError, match="tag") as err:
+        await client.fetch_shelters(48.85, 2.35, 2000)
+    assert "48" not in str(err.value)
+    session.post.assert_not_called()
 
 
 def test_default_tags_are_queried() -> None:
@@ -134,7 +144,10 @@ PITCH = {"leisure": "pitch"}
     (STATION | {"station": "subway"}, "subway"),
     (STATION | {"subway": "yes"}, "subway"),
     (STATION | {"location": "underground"}, "subway"),
-    (STATION | {"layer": "-2"}, "subway"),
+    (STATION | {"layer": "-2"}, None),
+    (STATION | {"tunnel": "yes"}, "subway"),
+    (STATION | {"tunnel": "yes", "layer": "1"}, None),
+    ({"station": "subway", "layer": "abc"}, "subway"),
     ({"station": "subway"}, "subway"),
     ({"station": "subway", "layer": "1"}, None),
     ({"station": "subway", "location": "overground"}, None),
@@ -150,7 +163,20 @@ PITCH = {"leisure": "pitch"}
     ({"amenity": "shelter", "shelter_type": "basic_hut"}, "shelter"),
     ({"amenity": "shelter", "shelter_type": "weather_shelter"}, "shelter"),
     (BUNKER, "bunker"),
-    ({"military": "bunker"}, "bunker"),
+    ({"military": "bunker"}, None),
+    (BUNKER | {"military": "bunker"}, None),
+    ({"military": "bunker", "bunker_type": "personnel_shelter"}, "bunker"),
+    (BUNKER | {"bunker_type": "bomb_shelter"}, "bunker"),
+    (BUNKER | {"bunker_type": "civil_defence"}, "bunker"),
+    (BUNKER | {"bunker_type": "civil_defense"}, "bunker"),
+    (BUNKER | {"bunker_type": "pillbox"}, None),
+    (BUNKER | {"bunker_type": "gun_emplacement"}, None),
+    ({"military": "bunker", "bunker_type": "munitions"}, None),
+    (BUNKER | {"bunker_type": "technical"}, None),
+    (BUNKER | {"historic": "yes"}, None),
+    (BUNKER | {"historic": "bunker", "bunker_type": "personnel_shelter"}, None),
+    (BUNKER | {"historic": "no"}, "bunker"),
+    ({"amenity": "place_of_worship", "historic": "yes"}, "worship"),
     (BUNKER | {"ruins": "yes"}, None),
     (BUNKER | {"abandoned": "yes"}, None),
     (BUNKER | {"disused": "yes"}, None),

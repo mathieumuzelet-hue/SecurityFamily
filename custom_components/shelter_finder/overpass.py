@@ -15,9 +15,14 @@ from .const import (
     SHELTER_LABELS_FR,
     USER_AGENT,
 )
-from .shelter_logic import _haversine_distance
+from .routing import haversine_distance
 
 _LOGGER = logging.getLogger(__name__)
+
+
+SHELTER_BUNKER_TYPES = (
+    "personnel_shelter", "bomb_shelter", "civil_defence", "civil_defense",
+)
 
 
 def build_overpass_query(lat: float, lon: float, radius: int, tags: list[str]) -> str:
@@ -35,27 +40,41 @@ def build_overpass_query(lat: float, lon: float, radius: int, tags: list[str]) -
         # Without any filter the query would return everything around.
         if filters:
             union_parts.append(f"  nwr{filters}(around:{radius},{lat},{lon});")
+    # An empty answer would replace the saved list: this is a failure.
+    if not union_parts:
+        raise OverpassError("no usable OpenStreetMap tag in the options")
     union_body = "\n".join(union_parts)
     # "bb": the bounds give a position and a size to ways and relations.
-    return f"[out:json][timeout:25];\n(\n{union_body}\n);\nout bb;"
+    # "tags": their nodes and members are of no use and weigh a lot.
+    return f"[out:json][timeout:25];\n(\n{union_body}\n);\nout tags bb;"
 
 
 def _is_underground_station(tags: dict[str, str]) -> bool:
     location = tags.get("location")
     if location in ("overground", "elevated", "surface") or tags.get("bridge") == "yes":
         return False
+    # "layer" is a stacking order, not a depth: below zero proves nothing.
     try:
-        layer = int(tags.get("layer", ""))
+        if int(tags.get("layer", "")) > 0:
+            return False
     except ValueError:
-        layer = 0  # missing or unreadable: proves nothing either way
-    if layer > 0:
-        return False
+        pass  # missing or unreadable
     return (
         tags.get("station") == "subway"
         or tags.get("subway") == "yes"
         or location == "underground"
-        or layer < 0
+        or tags.get("tunnel") == "yes"
     )
+
+
+def _is_shelter_bunker(tags: dict[str, str]) -> bool:
+    """Most bunkers of OpenStreetMap are war remains or military works."""
+    if tags.get("historic") not in (None, "no"):
+        return False
+    bunker_type = tags.get("bunker_type")
+    if bunker_type is None:
+        return tags.get("military") != "bunker"
+    return bunker_type in SHELTER_BUNKER_TYPES
 
 
 def classify(tags: dict[str, str]) -> str | None:
@@ -79,7 +98,7 @@ def classify(tags: dict[str, str]) -> str | None:
 
     # The order matters for places with several tags: the most solid first.
     if building == "bunker" or tags.get("military") == "bunker":
-        return "bunker"
+        return "bunker" if _is_shelter_bunker(tags) else None
     if (
         tags.get("railway") == "station" or tags.get("station") == "subway"
     ) and _is_underground_station(tags):
@@ -140,8 +159,8 @@ def _is_large_enough(bounds: dict[str, float] | None) -> bool:
     north, east = bounds["maxlat"], bounds["maxlon"]
     middle = (south + north) / 2
     return (
-        _haversine_distance(south, west, north, west) >= MIN_OPEN_SPACE_M
-        and _haversine_distance(middle, west, middle, east) >= MIN_OPEN_SPACE_M
+        haversine_distance(south, west, north, west) >= MIN_OPEN_SPACE_M
+        and haversine_distance(middle, west, middle, east) >= MIN_OPEN_SPACE_M
     )
 
 

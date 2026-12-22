@@ -17,11 +17,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .cache import ShelterCache
 from .const import ADAPTIVE_RADIUS_MIN_RESULTS, MAX_OPEN_SPACES
 from .overpass import OverpassClient, describe_error
-from .shelter_logic import (
-    _haversine_distance,
-    compute_adaptive_radii,
-    merge_shelters_and_pois,
-)
+from .routing import haversine_distance
+from .shelter_logic import compute_adaptive_radii, merge_shelters_and_pois
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -206,7 +203,7 @@ class ShelterUpdateCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
 
         open_spaces = sorted(
             (s for s in found.values() if s.get("shelter_type") == "open_space"),
-            key=lambda s: _haversine_distance(lat, lon, s["latitude"], s["longitude"]),
+            key=lambda s: haversine_distance(lat, lon, s["latitude"], s["longitude"]),
         )
         roofs = [s for s in found.values() if s.get("shelter_type") != "open_space"]
         return roofs + open_spaces[:MAX_OPEN_SPACES]
