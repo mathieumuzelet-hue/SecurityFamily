@@ -80,12 +80,7 @@ class _RoutingBackedSensorMixin:
         found = self._alert_coordinator.found_place(self._person_id)
         if found is None or found is self._replaced:
             return False
-        if (
-            found.shelters is not self.coordinator.data
-            and self._may_replace()
-            # Else the search would find nothing, and lose this place.
-            and self._alert_coordinator.position_of(self._person_id) is not None
-        ):
+        if found.shelters is not self.coordinator.data and self._may_replace():
             self._replace_found_place()
             return False
         self._cached_shelter, self._computed_from = found.place, None
@@ -100,7 +95,7 @@ class _RoutingBackedSensorMixin:
         """Search from now on, and keep showing the place meanwhile."""
         found = self._alert_coordinator.found_place(self._person_id)
         if found is not None and found is not self._replaced:
-            self._replaced = found
+            self._replaced, self._cached_shelter = found, found.place
             self._computed_from = (None, *self._basis()[1:])
 
     async def async_added_to_hass(self) -> None:
@@ -189,7 +184,9 @@ class _RoutingBackedSensorMixin:
             self._searched_at = self._alert_coordinator.position_of(self._person_id)
             shelter = await self._alert_coordinator.get_recommended_shelter(self._person_id)
             if self._is_current(basis) and not self._use_found_place():
-                self._cached_shelter = shelter
+                # Someone who lost their position keeps the place of this alert.
+                if self._searched_at is not None or not self._alert_coordinator.is_active:
+                    self._cached_shelter = shelter
                 return
 
 

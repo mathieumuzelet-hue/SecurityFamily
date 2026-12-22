@@ -873,6 +873,41 @@ async def test_a_new_list_does_not_remove_the_place_of_someone_no_longer_located
     ha.data[DOMAIN][entry.entry_id]["coordinator"].async_set_updated_data([spot("nouveau", 0)])
     await ha.async_block_till_done()
     assert shown(ha)[0] == "sud"
+    await move(ha, HOME)  # located again, at the same place
+    assert shown(ha)[0] == "nouveau"
+
+
+async def test_a_new_list_keeps_a_place_found_by_the_sensors_too(
+    ha, phones, start, overpass, freezer,
+) -> None:
+    overpass.return_value = [spot("sud", 0), spot("nord", 2000)]
+    entry = await start(max_re_notifications=0)
+    coordinator = ha.data[DOMAIN][entry.entry_id]["coordinator"]
+    await press(ha, "trigger_alert")
+    await move(ha, north(2000))
+    await advance(ha, freezer, 1)
+    assert shown(ha)[0] == "nord"
+    ha.states.async_set(ALICE, "unknown")
+    coordinator.async_set_updated_data([spot("nouveau", 0)])
+    await ha.async_block_till_done()
+    assert shown(ha)[0] == "nord"
+    # It was chosen for that alert only.
+    await service(ha, "trigger_alert", threat_type="flood")
+    assert shown(ha)[0] == "unknown"
+
+
+@pytest.mark.parametrize(("options", "mode"), [
+    ({}, "walking"),
+    ({"default_travel_mode": "driving"}, "driving"),
+    ({"default_travel_mode": "driving", "osrm_transport_mode": "walking"}, "walking"),
+    ({"osrm_transport_mode": "driving"}, "driving"),
+])
+async def test_the_estimate_uses_the_travel_mode_of_the_options(
+    ha, phones, start, overpass, options, mode,
+) -> None:
+    overpass.return_value = [spot("nord", 2490)]
+    await start(**options)
+    assert shown(ha) == ["nord", "2490", {"walking": "29.6", "driving": "5.0"}[mode]]
 
 
 async def test_nothing_is_stored_for_someone_safe_during_the_search(

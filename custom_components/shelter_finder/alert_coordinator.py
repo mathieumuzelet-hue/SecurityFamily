@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
 from .const import (
+    DEFAULT_ADAPTIVE_RADIUS_MAX,
     MIN_SUITABLE_RATING,
     SHELTER_DISTANCE_CUTOFF_FALLBACK_M,
     SHELTER_DISTANCE_CUTOFF_MIN_CANDIDATES,
@@ -256,8 +256,11 @@ class AlertCoordinator:
                 )
                 filtered = widened
         if not filtered and not in_alert:
-            # In the countryside: better a far place than nothing.
-            filtered = _within(math.inf)
+            # In the countryside: better a far place than nothing, but not one
+            # further than any search goes, around someone else.
+            filtered = _within(getattr(
+                self.shelter_coordinator, "adaptive_radius_max", DEFAULT_ADAPTIVE_RADIUS_MAX,
+            ))
         if not filtered:
             return None
 

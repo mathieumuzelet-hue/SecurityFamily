@@ -502,11 +502,21 @@ def test_unknown_enabled_threats_are_ignored() -> None:
 
 async def test_in_the_countryside_the_best_known_place_without_an_alert() -> None:
     ac = _coordinator([
-        {"name": "nowhere", "shelter_type": "bunker"}, _place("civic", 20_000), _place("school", 15_000),
+        {"name": "nowhere", "shelter_type": "bunker"}, _place("civic", 14_000), _place("school", 9_000),
     ])
-    assert await _recommended(ac) == "school"  # 180 min, against 238
+    assert await _recommended(ac) == "school"  # 107 min, against 167
     ac.trigger("storm")
     assert await _recommended(ac) is None
+
+
+async def test_no_place_beyond_the_widest_search() -> None:
+    ac = _coordinator([_place("bunker", 16_000)])
+    assert await _recommended(ac) is None
+    ac.shelter_coordinator.adaptive_radius_max = 17_000
+    assert await _recommended(ac) == "bunker"
+    ac.shelter_coordinator.adaptive_radius_max = 15_000
+    ac.shelter_coordinator.search_radius = 6_000  # within the usual limit
+    assert await _recommended(ac) == "bunker"
 
 
 async def test_the_limit_is_kept_when_something_is_within_it() -> None:

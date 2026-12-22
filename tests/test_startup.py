@@ -324,10 +324,12 @@ async def test_someone_located_later_is_searched_once(ha, phones, overpass) -> N
     await start(ha)
     await settle(ha)  # Bob has no position
     overpass.reset_mock()
+    # The one in Paris is too far to be proposed.
+    overpass.return_value = [{**SHELTERS[0], "osm_id": "node/2", "name": "Loin", **FAR}]
     ha.states.async_set(BOB, "not_home", FAR)
     await settle(ha)
     assert (43.6, 1.44) in {call.args[:2] for call in overpass.await_args_list}
-    assert ha.states.get("sensor.bob_shelter_nearest").state == "Abri"
+    assert ha.states.get("sensor.bob_shelter_nearest").state == "Loin"
     overpass.reset_mock()
     ha.states.async_set(BOB, "unknown")
     ha.states.async_set(BOB, "not_home", {"latitude": 43.7, "longitude": 1.44})
