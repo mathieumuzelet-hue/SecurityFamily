@@ -2,68 +2,193 @@
   "config": {
     "step": {
       "user": {
-        "title": "Configuration Shelter Finder",
-        "description": "Sélectionnez les personnes à suivre et le rayon de recherche des abris.",
+        "title": "Installation de Shelter Finder",
+        "description": "Qui faut-il protéger, et jusqu'où chercher un abri ?",
         "data": {
-          "persons": "Personnes à suivre",
-          "search_radius": "Rayon de recherche (mètres)",
+          "persons": "Personnes à protéger",
+          "search_radius": "Distance de recherche",
           "language": "Langue"
+        },
+        "data_description": {
+          "persons": "Chaque personne doit avoir son téléphone relié dans Home Assistant pour être prévenue.",
+          "search_radius": "Autour de chaque personne.",
+          "language": "Pour l'instant, les notifications et les annonces sont en français dans tous les cas."
         }
       },
       "threats": {
-        "title": "Configuration des menaces",
-        "description": "Sélectionnez les types de menaces à activer et le mode de déplacement par défaut.",
+        "title": "Dangers et déplacement",
+        "description": "Vous pouvez garder les choix proposés.",
         "data": {
-          "enabled_threats": "Menaces activées",
-          "default_travel_mode": "Mode de déplacement par défaut"
+          "enabled_threats": "Dangers à prendre en compte",
+          "default_travel_mode": "Pour aller à l'abri"
+        },
+        "data_description": {
+          "enabled_threats": "Ceux qui concernent votre foyer.",
+          "default_travel_mode": "Votre moyen de déplacement habituel en cas d'alerte."
         }
       }
     },
     "abort": {
-      "single_instance_allowed": "Une seule instance de Shelter Finder est autorisée."
+      "single_instance_allowed": "Une seule instance de Shelter Finder est autorisée.",
+      "already_configured": "Shelter Finder est déjà installé."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Options Shelter Finder",
-        "description": "Les alertes automatiques utilisent la carte de vigilance Météo-France (métropole et Corse). Elles demandent une clé d'API gratuite : créez un compte sur {portal_url}, abonnez-vous à l'API vigilance (DPVigilance), puis générez un jeton de type « API Key ».",
-        "data": {
-          "search_radius": "Rayon de recherche (mètres)",
-          "default_travel_mode": "Mode de déplacement par défaut",
-          "overpass_url": "URL de l'API Overpass",
-          "cache_ttl": "Durée du cache (heures)",
-          "adaptive_radius": "Rayon de recherche adaptatif",
-          "provider_meteo_france": "Alertes automatiques Météo-France",
-          "meteo_france_api_key": "Clé d'API Météo-France",
-          "department": "Département (facultatif)",
-          "provider_poll_interval": "Intervalle de vérification des alertes (secondes)",
-          "provider_min_severity": "Gravité minimale (severe = orange, extreme = rouge)",
-          "provider_auto_cancel": "Annuler automatiquement à la fin de l'alerte"
+        "title": "Shelter Finder",
+        "description": "{status}\n\nChoisissez ce que vous voulez régler. Chaque page s'enregistre séparément.",
+        "menu_options": {
+          "alerts": "Alertes automatiques",
+          "devices": "Téléphones et enceintes",
+          "search": "Recherche d'abris",
+          "advanced": "Réglages avancés"
         },
-        "data_description": {
-          "meteo_france_api_key": "Sans clé, aucune alerte automatique ne peut être reçue.",
-          "department": "Code comme 75 ou 2A. Laissez vide pour le trouver d'après la position de zone.home, alors envoyée à geo.api.gouv.fr."
+        "menu_option_descriptions": {
+          "alerts": "Être prévenu par Météo-France en cas de danger.",
+          "devices": "Relances sur les téléphones et annonces vocales.",
+          "search": "Jusqu'où chercher, à pied ou en voiture.",
+          "advanced": "Réglages techniques, à ne changer qu'en cas de besoin."
         }
       },
-      "notifications": {
-        "title": "Notifications",
+      "alerts": {
+        "title": "Alertes automatiques",
+        "description": "Shelter Finder peut déclencher l'alerte tout seul quand Météo-France place votre département en vigilance (métropole et Corse).\n\nIl faut une clé gratuite :\n1. Créez un compte sur {portal_url}\n2. Abonnez-vous à l'API vigilance (DPVigilance)\n3. Générez un jeton de type « API Key » et copiez-le en entier",
         "data": {
-          "re_notification_interval": "Délai entre deux relances (minutes)",
-          "max_re_notifications": "Nombre maximum de relances (0 = aucune)",
-          "tts_enabled": "Annonces vocales",
-          "tts_service": "Service vocal (auto, service ou moteur tts.xxx)",
-          "tts_media_players": "Enceintes (vide = toutes celles disponibles)",
-          "tts_volume": "Volume des annonces (0 à 1)"
+          "provider_meteo_france": "Activer les alertes Météo-France",
+          "meteo_france_api_key": "Clé Météo-France",
+          "provider_min_severity": "Déclencher l'alerte à partir de",
+          "provider_auto_cancel": "Terminer l'alerte quand la vigilance est levée"
         },
         "data_description": {
-          "max_re_notifications": "Envoyées après la première notification, seulement aux personnes qui n'ont pas confirmé être à l'abri."
+          "provider_meteo_france": "Sans cela, l'alerte se déclenche seulement à la main ou par vos automatisations.",
+          "meteo_france_api_key": "Collez la clé entière. Elle est vérifiée auprès de Météo-France à l'enregistrement.",
+          "provider_min_severity": "La vigilance rouge est la plus grave.",
+          "provider_auto_cancel": "Sinon, l'alerte continue jusqu'à ce que vous l'arrêtiez."
+        }
+      },
+      "key_unchecked": {
+        "title": "Clé enregistrée, mais pas vérifiée",
+        "description": "Météo-France n'a pas donné de réponse utilisable : impossible de savoir si la clé est bonne. Vos réglages sont enregistrés et Shelter Finder va réessayer tout seul.\n\nRouvrez cette fenêtre dans quelques minutes : la première ligne indique si les alertes automatiques fonctionnent."
+      },
+      "devices": {
+        "title": "Téléphones et enceintes",
+        "description": "Pendant une alerte, tous les téléphones du foyer reçoivent une notification. Vos enceintes peuvent aussi l'annoncer.",
+        "data": {
+          "re_notification_interval": "Temps entre deux relances",
+          "max_re_notifications": "Nombre maximum de relances",
+          "tts_enabled": "Annoncer l'alerte sur les enceintes",
+          "tts_media_players": "Enceintes",
+          "tts_volume": "Volume des annonces"
+        },
+        "data_description": {
+          "re_notification_interval": "Une relance est envoyée aux personnes qui n'ont pas confirmé être à l'abri.",
+          "max_re_notifications": "Par personne, après la première notification. 0 = aucune relance.",
+          "tts_enabled": "L'annonce est faite en français, y compris pendant les exercices.",
+          "tts_media_players": "Laissez vide pour utiliser toutes les enceintes allumées à ce moment-là.",
+          "tts_volume": "Le volume habituel est remis après l'annonce."
+        }
+      },
+      "search": {
+        "title": "Recherche d'abris",
+        "description": "Où chercher les abris, et comment vous y allez.",
+        "data": {
+          "search_radius": "Distance de recherche",
+          "adaptive_radius": "Chercher plus loin si besoin",
+          "osrm_enabled": "Calculer le trajet réel",
+          "osrm_transport_mode": "Je vais à l'abri"
+        },
+        "data_description": {
+          "search_radius": "Autour de chaque personne. Un changement compte à la prochaine mise à jour de la liste des abris, en général dans la journée.",
+          "adaptive_radius": "Quand moins de 3 abris sont trouvés, la recherche s'élargit, sans dépasser 15 km.",
+          "osrm_enabled": "Suit les rues et les chemins. Les positions sont alors envoyées à un serveur d'itinéraires. Sinon, la distance est à vol d'oiseau.",
+          "osrm_transport_mode": "Sert à estimer le temps de trajet."
+        }
+      },
+      "advanced": {
+        "title": "Réglages avancés",
+        "description": "Les valeurs par défaut conviennent à presque tous les foyers. En cas de doute, ne changez rien ici.",
+        "data": {
+          "department": "Département surveillé",
+          "provider_poll_interval": "Temps entre deux vérifications des alertes",
+          "cache_ttl": "Durée de conservation de la liste des abris",
+          "tts_service": "Moteur vocal",
+          "osrm_mode": "Serveur d'itinéraires",
+          "osrm_url": "Adresse de mon serveur d'itinéraires",
+          "overpass_url": "Adresse du serveur Overpass",
+          "custom_osm_tags": "Étiquettes OpenStreetMap"
+        },
+        "data_description": {
+          "department": "Code comme 75 ou 2A. Laissez vide pour le trouver d'après la position de votre domicile, alors envoyée au service public geo.api.gouv.fr.",
+          "provider_poll_interval": "En secondes, de 30 à 300. La carte Météo-France est téléchargée au plus une fois toutes les 5 minutes.",
+          "cache_ttl": "En heures. Passé ce délai, la liste est téléchargée à nouveau.",
+          "tts_service": "La voix qui lit les annonces. Le choix automatique préfère une voix française.",
+          "osrm_mode": "Sert seulement si « Calculer le trajet réel » est activé. Revenir au serveur public efface l'adresse du vôtre.",
+          "osrm_url": "Adresse complète d'un serveur OSRM. À remplir seulement si vous avez choisi « Le mien ».",
+          "overpass_url": "Serveur qui fournit la liste des abris. Videz ce champ pour revenir à l'adresse habituelle.",
+          "custom_osm_tags": "Lieux à chercher, séparés par des virgules, par exemple amenity=shelter,building=bunker. Ils remplacent la liste habituelle. Laissez vide pour la garder."
         }
       }
     },
     "error": {
-      "invalid_department": "Département inconnu. Saisissez un code de métropole ou de Corse, comme 01, 75 ou 2A."
+      "api_key_required": "Collez votre clé Météo-France, ou désactivez les alertes Météo-France.",
+      "api_key_rejected": "Météo-France refuse cette clé. Vérifiez qu'elle est copiée en entier, qu'elle n'a pas expiré et que vous êtes abonné à l'API vigilance. Rien n'a été enregistré.",
+      "invalid_department": "Département inconnu. Saisissez un code de métropole ou de Corse, comme 01, 75 ou 2A.",
+      "invalid_url": "Adresse incorrecte. Elle doit commencer par http ou https.",
+      "osrm_url_required": "Saisissez l'adresse de votre serveur, qui commence par http ou https, ou choisissez le serveur public.",
+      "osrm_url_unused": "Pour utiliser cette adresse, choisissez « Le mien » juste au-dessus. Sinon, videz ce champ."
     }
+  },
+  "selector": {
+    "min_severity": {
+      "options": {
+        "severe": "Vigilance orange ou rouge (conseillé)",
+        "extreme": "Vigilance rouge seulement",
+        "moderate": "Vigilance orange ou rouge (ancien réglage, même effet)",
+        "minor": "Vigilance jaune, orange ou rouge (ancien réglage, alertes fréquentes)"
+      }
+    },
+    "travel_mode": {
+      "options": {
+        "walking": "À pied",
+        "driving": "En voiture"
+      }
+    },
+    "osrm_mode": {
+      "options": {
+        "public": "Serveur public (conseillé)",
+        "self_hosted": "Le mien"
+      }
+    },
+    "tts_service": {
+      "options": {
+        "auto": "Choix automatique (conseillé)"
+      }
+    },
+    "language": {
+      "options": {
+        "fr": "Français",
+        "en": "Anglais"
+      }
+    },
+    "threat_type": {
+      "options": {
+        "storm": "Tempête",
+        "earthquake": "Séisme",
+        "attack": "Attaque",
+        "armed_conflict": "Conflit armé",
+        "flood": "Inondation",
+        "nuclear_chemical": "Risque nucléaire ou chimique"
+      }
+    }
+  },
+  "common": {
+    "alerts_off": "Alertes automatiques : désactivées.",
+    "alerts_key_missing": "Alertes automatiques : clé Météo-France absente, aucune alerte automatique ne peut être reçue.",
+    "alerts_key_saved": "Alertes automatiques : clé enregistrée, pas encore de réponse de Météo-France.",
+    "alerts_answering": "Alertes automatiques : clé enregistrée, la dernière vérification a réussi.",
+    "alerts_key_rejected": "Alertes automatiques : clé refusée par Météo-France, aucune alerte automatique ne peut être reçue.",
+    "alerts_failing": "Alertes automatiques : en panne, la dernière vérification a échoué. Shelter Finder réessaie tout seul."
   },
   "issues": {
     "alert_source_failing": {

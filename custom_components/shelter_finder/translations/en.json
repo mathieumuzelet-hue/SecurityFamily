@@ -2,68 +2,193 @@
   "config": {
     "step": {
       "user": {
-        "title": "Shelter Finder Setup",
-        "description": "Select the people to track and the search radius for shelters.",
+        "title": "Shelter Finder setup",
+        "description": "Who should be protected, and how far should shelters be searched?",
         "data": {
-          "persons": "People to track",
-          "search_radius": "Search radius (meters)",
+          "persons": "People to protect",
+          "search_radius": "Search distance",
           "language": "Language"
+        },
+        "data_description": {
+          "persons": "Each person needs a phone linked in Home Assistant to be warned.",
+          "search_radius": "Around each person.",
+          "language": "For now, notifications and announcements are in French in all cases."
         }
       },
       "threats": {
-        "title": "Threat Configuration",
-        "description": "Select which threat types to enable and the default travel mode.",
+        "title": "Dangers and travel",
+        "description": "You can keep the suggested choices.",
         "data": {
-          "enabled_threats": "Enabled threats",
-          "default_travel_mode": "Default travel mode"
+          "enabled_threats": "Dangers to consider",
+          "default_travel_mode": "To get to the shelter"
+        },
+        "data_description": {
+          "enabled_threats": "Those that matter to your household.",
+          "default_travel_mode": "How you would usually travel during an alert."
         }
       }
     },
     "abort": {
-      "single_instance_allowed": "Only one Shelter Finder instance is allowed."
+      "single_instance_allowed": "Only one Shelter Finder instance is allowed.",
+      "already_configured": "Shelter Finder is already set up."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Shelter Finder Options",
-        "description": "Automatic alerts use the Météo-France vigilance map (mainland France and Corsica). They need a free API key: create an account on {portal_url}, subscribe to the vigilance API (DPVigilance), then generate an \"API Key\" token.",
-        "data": {
-          "search_radius": "Search radius (meters)",
-          "default_travel_mode": "Default travel mode",
-          "overpass_url": "Overpass API URL",
-          "cache_ttl": "Cache duration (hours)",
-          "adaptive_radius": "Adaptive search radius",
-          "provider_meteo_france": "Automatic Météo-France alerts",
-          "meteo_france_api_key": "Météo-France API key",
-          "department": "Department (optional)",
-          "provider_poll_interval": "Alert check interval (seconds)",
-          "provider_min_severity": "Minimum severity (severe = orange, extreme = red)",
-          "provider_auto_cancel": "Cancel automatically when the alert is over"
+        "title": "Shelter Finder",
+        "description": "{status}\n\nChoose what you want to set up. Each page is saved separately.",
+        "menu_options": {
+          "alerts": "Automatic alerts",
+          "devices": "Phones and speakers",
+          "search": "Shelter search",
+          "advanced": "Advanced settings"
         },
-        "data_description": {
-          "meteo_france_api_key": "Without a key, no automatic alert can be received.",
-          "department": "Code such as 75 or 2A. Leave empty to find it from the position of zone.home, which is then sent to geo.api.gouv.fr."
+        "menu_option_descriptions": {
+          "alerts": "Be warned by Météo-France when there is a danger.",
+          "devices": "Reminders on the phones and voice announcements.",
+          "search": "How far to search, on foot or by car.",
+          "advanced": "Technical settings, to change only if needed."
         }
       },
-      "notifications": {
-        "title": "Notifications",
+      "alerts": {
+        "title": "Automatic alerts",
+        "description": "Shelter Finder can raise the alert by itself when Météo-France issues a warning for your department (mainland France and Corsica).\n\nYou need a free key:\n1. Create an account on {portal_url}\n2. Subscribe to the vigilance API (DPVigilance)\n3. Generate an \"API Key\" token and copy all of it",
         "data": {
-          "re_notification_interval": "Time between reminders (minutes)",
-          "max_re_notifications": "Maximum number of reminders (0 = none)",
-          "tts_enabled": "Voice announcements",
-          "tts_service": "Voice service (auto, a service, or a tts.xxx engine)",
-          "tts_media_players": "Speakers (empty = all available)",
-          "tts_volume": "Announcement volume (0 to 1)"
+          "provider_meteo_france": "Turn on Météo-France alerts",
+          "meteo_france_api_key": "Météo-France key",
+          "provider_min_severity": "Raise the alert from",
+          "provider_auto_cancel": "End the alert when the warning is over"
         },
         "data_description": {
-          "max_re_notifications": "Sent after the first notification, only to people who have not confirmed they are safe."
+          "provider_meteo_france": "Otherwise, alerts are only raised by hand or by your automations.",
+          "meteo_france_api_key": "Paste the whole key. It is checked with Météo-France when you save.",
+          "provider_min_severity": "Red is the most serious warning.",
+          "provider_auto_cancel": "Otherwise, the alert goes on until you stop it."
+        }
+      },
+      "key_unchecked": {
+        "title": "Key saved, but not checked",
+        "description": "Météo-France gave no usable answer, so there is no way to tell whether the key is right. Your settings are saved and Shelter Finder will keep trying.\n\nOpen this window again in a few minutes: the first line tells whether automatic alerts work."
+      },
+      "devices": {
+        "title": "Phones and speakers",
+        "description": "During an alert, every phone of the household gets a notification. Your speakers can announce it too.",
+        "data": {
+          "re_notification_interval": "Time between two reminders",
+          "max_re_notifications": "Maximum number of reminders",
+          "tts_enabled": "Announce the alert on the speakers",
+          "tts_media_players": "Speakers",
+          "tts_volume": "Announcement volume"
+        },
+        "data_description": {
+          "re_notification_interval": "A reminder is sent to people who have not confirmed they are safe.",
+          "max_re_notifications": "Per person, after the first notification. 0 = no reminder.",
+          "tts_enabled": "The announcement is in French, drills included.",
+          "tts_media_players": "Leave empty to use every speaker that is on at that time.",
+          "tts_volume": "The usual volume is restored after the announcement."
+        }
+      },
+      "search": {
+        "title": "Shelter search",
+        "description": "Where to look for shelters, and how you get there.",
+        "data": {
+          "search_radius": "Search distance",
+          "adaptive_radius": "Search further if needed",
+          "osrm_enabled": "Work out the real route",
+          "osrm_transport_mode": "I go to the shelter"
+        },
+        "data_description": {
+          "search_radius": "Around each person. A change counts from the next update of the shelter list, usually within a day.",
+          "adaptive_radius": "When fewer than 3 shelters are found, the search widens, up to 15 km.",
+          "osrm_enabled": "Follows streets and paths. Positions are then sent to a route server. Otherwise, the distance is a straight line.",
+          "osrm_transport_mode": "Used to estimate the travel time."
+        }
+      },
+      "advanced": {
+        "title": "Advanced settings",
+        "description": "The default values suit almost every household. If in doubt, change nothing here.",
+        "data": {
+          "department": "Department to watch",
+          "provider_poll_interval": "Time between two alert checks",
+          "cache_ttl": "How long the shelter list is kept",
+          "tts_service": "Voice engine",
+          "osrm_mode": "Route server",
+          "osrm_url": "Address of my route server",
+          "overpass_url": "Overpass server address",
+          "custom_osm_tags": "OpenStreetMap tags"
+        },
+        "data_description": {
+          "department": "Code such as 75 or 2A. Leave empty to find it from the position of your home, which is then sent to the French public service geo.api.gouv.fr.",
+          "provider_poll_interval": "In seconds, from 30 to 300. The Météo-France map is downloaded at most every 5 minutes.",
+          "cache_ttl": "In hours. After that, the list is downloaded again.",
+          "tts_service": "The voice that reads the announcements. The automatic choice prefers a French voice.",
+          "osrm_mode": "Only used if \"Work out the real route\" is on. Going back to the public server erases the address of yours.",
+          "osrm_url": "Full address of an OSRM server. Only fill it in if you chose \"Mine\".",
+          "overpass_url": "Server that provides the shelter list. Empty this field to go back to the usual address.",
+          "custom_osm_tags": "Places to look for, separated by commas, for example amenity=shelter,building=bunker. They replace the usual list. Leave empty to keep it."
         }
       }
     },
     "error": {
-      "invalid_department": "Unknown department. Enter a mainland France or Corsica code such as 01, 75 or 2A."
+      "api_key_required": "Paste your Météo-France key, or turn off Météo-France alerts.",
+      "api_key_rejected": "Météo-France refuses this key. Check that it is complete, that it has not expired and that you subscribed to the vigilance API. Nothing was saved.",
+      "invalid_department": "Unknown department. Enter a mainland France or Corsica code such as 01, 75 or 2A.",
+      "invalid_url": "Invalid address. It must start with http or https.",
+      "osrm_url_required": "Enter the address of your own server, starting with http or https, or choose the public server.",
+      "osrm_url_unused": "To use this address, choose \"Mine\" just above. Otherwise, empty this field."
     }
+  },
+  "selector": {
+    "min_severity": {
+      "options": {
+        "severe": "Orange or red warning (recommended)",
+        "extreme": "Red warning only",
+        "moderate": "Orange or red warning (old setting, same effect)",
+        "minor": "Yellow, orange or red warning (old setting, frequent alerts)"
+      }
+    },
+    "travel_mode": {
+      "options": {
+        "walking": "On foot",
+        "driving": "By car"
+      }
+    },
+    "osrm_mode": {
+      "options": {
+        "public": "Public server (recommended)",
+        "self_hosted": "Mine"
+      }
+    },
+    "tts_service": {
+      "options": {
+        "auto": "Automatic choice (recommended)"
+      }
+    },
+    "language": {
+      "options": {
+        "fr": "French",
+        "en": "English"
+      }
+    },
+    "threat_type": {
+      "options": {
+        "storm": "Storm",
+        "earthquake": "Earthquake",
+        "attack": "Attack",
+        "armed_conflict": "Armed conflict",
+        "flood": "Flood",
+        "nuclear_chemical": "Nuclear or chemical hazard"
+      }
+    }
+  },
+  "common": {
+    "alerts_off": "Automatic alerts: off.",
+    "alerts_key_missing": "Automatic alerts: Météo-France key missing, no automatic alert can be received.",
+    "alerts_key_saved": "Automatic alerts: key saved, no answer from Météo-France yet.",
+    "alerts_answering": "Automatic alerts: key saved, the last check succeeded.",
+    "alerts_key_rejected": "Automatic alerts: key refused by Météo-France, no automatic alert can be received.",
+    "alerts_failing": "Automatic alerts: failing, the last check did not succeed. Shelter Finder keeps trying."
   },
   "issues": {
     "alert_source_failing": {
