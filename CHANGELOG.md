@@ -2,9 +2,9 @@
 
 All notable changes to Shelter Finder are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.7.0] — 2026-12-22
 
-Version 0.7.0. Places suited to the danger: without an alert, the map shows the
+Places suited to the danger: without an alert, the map shows the
 most versatile ones; during an alert, those suited to that threat.
 
 ### Added
