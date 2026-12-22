@@ -2,6 +2,45 @@
 
 All notable changes to Shelter Finder are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.7] — Unreleased
+
+Alert chain. **Up to version 0.6.6, the alert and drill buttons and the webhook
+sent nothing**: no notification and no voice announcement. Only the
+`trigger_alert` service and Météo-France alerts did. The "I'm safe" button of
+the notifications and the reminder options had no effect either.
+
+**Action recommended:** press a drill button and check that every phone receives
+it, then allow critical alerts on each phone (see the README).
+
+### Added
+- Reminders to people who have not confirmed they are safe, with their shelter
+  recomputed from their current position. The maximum counts the reminders sent
+  after the first notification; 0 disables them.
+- Real alerts bypass silent mode (iOS critical alert, Android alarm stream), if
+  the phone allows it. Drills and end-of-alert notices never do.
+- An end-of-alert notification when an alert is cancelled.
+- A persistent notification in Home Assistant when a person has no phone.
+- `persons_total` attribute on `binary_sensor.alert`.
+- `drill` field and the `police` and `open_space` shelter types in the service
+  descriptions; labels for the notification options.
+
+### Changed
+- The service, buttons, webhook and Météo-France share the same path: entities,
+  notifications, voice. None of them waits for the messages to be sent.
+- Phones are found through the `mobile_app` trackers linked to the person first
+  (all of them are notified), then by name. A partial name must now match whole
+  words and a single phone: some installs need to link the phone to the person.
+- Each notification replaces the previous one instead of piling up.
+- The webhook uses the optional `message` field, which was ignored.
+
+### Fixed
+- The "I'm safe" button works. An old notification cannot confirm a new alert.
+- People without a position or a known shelter are alerted too, without a
+  navigation link. The voice announcement no longer needs a shelter either.
+- Slow or failing routing, or one failing phone, no longer holds up the others.
+- Two voice announcements in a row no longer leave the speakers at the alert
+  volume.
+
 ## [0.6.6] — Unreleased
 
 Reliable alerts. **Automatic alerts did not work in versions 0.6.0 to 0.6.5**:

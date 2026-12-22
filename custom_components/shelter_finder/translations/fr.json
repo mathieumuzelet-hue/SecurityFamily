@@ -34,8 +34,6 @@
           "overpass_url": "URL de l'API Overpass",
           "cache_ttl": "Durée du cache (heures)",
           "adaptive_radius": "Rayon de recherche adaptatif",
-          "re_notification_interval": "Intervalle de re-notification (minutes)",
-          "max_re_notifications": "Nombre maximum de re-notifications",
           "provider_meteo_france": "Alertes automatiques Météo-France",
           "meteo_france_api_key": "Clé d'API Météo-France",
           "department": "Département (facultatif)",
@@ -46,6 +44,20 @@
         "data_description": {
           "meteo_france_api_key": "Sans clé, aucune alerte automatique ne peut être reçue.",
           "department": "Code comme 75 ou 2A. Laissez vide pour le trouver d'après la position de zone.home, alors envoyée à geo.api.gouv.fr."
+        }
+      },
+      "notifications": {
+        "title": "Notifications",
+        "data": {
+          "re_notification_interval": "Délai entre deux relances (minutes)",
+          "max_re_notifications": "Nombre maximum de relances (0 = aucune)",
+          "tts_enabled": "Annonces vocales",
+          "tts_service": "Service vocal (auto = détection)",
+          "tts_media_players": "Enceintes (vide = toutes celles disponibles)",
+          "tts_volume": "Volume des annonces (0 à 1)"
+        },
+        "data_description": {
+          "max_re_notifications": "Envoyées après la première notification, seulement aux personnes qui n'ont pas confirmé être à l'abri."
         }
       }
     },
