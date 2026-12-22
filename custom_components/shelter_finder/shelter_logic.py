@@ -49,9 +49,9 @@ def rank_shelters(
             "distance_m": round(distance),
             "eta_minutes": eta,
             "route_source": source,
-            "score": rating - eta / MINUTES_PER_POINT,
+            "score": round(rating - eta / MINUTES_PER_POINT, 2),
         })
-    ranked.sort(key=lambda s: s["score"], reverse=True)
+    ranked.sort(key=lambda s: s["rating"] - s["eta_minutes"] / MINUTES_PER_POINT, reverse=True)
     return ranked
 
 

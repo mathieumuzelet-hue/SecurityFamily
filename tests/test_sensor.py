@@ -20,6 +20,7 @@ def mock_alert_coordinator():
     alert.is_active = False
     alert.threat_type = None
     alert.rated_threats = ["storm"]
+    alert.found_place.return_value = None
     alert.get_recommended_shelter = AsyncMock(return_value=None)
     return alert
 

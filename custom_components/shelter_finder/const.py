@@ -110,6 +110,8 @@ MIN_SUITABLE_RATING = 3
 GOOD_RATING = 5
 # Travel time that costs one point of rating.
 MINUTES_PER_POINT = 5
+# Someone who moves this far may need another place (m).
+MOVED_M = 100
 
 # Default OSM tags for Overpass queries. "&" joins conditions that must all hold.
 # What is really usable is decided afterwards, by overpass.classify.

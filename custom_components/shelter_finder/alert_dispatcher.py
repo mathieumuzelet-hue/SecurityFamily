@@ -208,10 +208,18 @@ class AlertDispatcher:
     async def _announce(self, persons: Iterable[str], with_voice: bool = False) -> None:
         alert_id = self._alerts.alert_id
         persons = list(persons)
-        found = await asyncio.gather(*(self._find_shelter(p) for p in persons))
+        # As tasks of Home Assistant, which start at once: without a route to
+        # wait for, the entities have nothing to search themselves.
+        found = await asyncio.gather(*(
+            self._hass.async_create_task(self._find_shelter(p)) for p in persons
+        ))
         shelters = dict(zip(persons, found))
         if self._alerts.alert_id != alert_id:
             return
+        # The entities show the same places, without waiting for the phones.
+        for person_id, shelter in shelters.items():
+            self._alerts.store_place(alert_id, person_id, shelter)
+        self._refresh_entities()
         if with_voice and self._tts is not None:
             # Not among the sends: it must finish to restore the volume.
             self._hass.async_create_task(self._speak(
@@ -280,9 +288,10 @@ class AlertDispatcher:
             text += "Aucun abri adapté connu pour votre position.\nSuivez les consignes des autorités."
         else:
             shelter_type = shelter.get("shelter_type", "?")
+            name = shelter.get("name") or "sans nom"
+            label = SHELTER_LABELS_FR.get(shelter_type, shelter_type)
             text += (
-                f"Abri: {shelter.get('name') or 'sans nom'} "
-                f"({SHELTER_LABELS_FR.get(shelter_type, shelter_type)})\n"
+                f"Abri: {name if name == label else f'{name} ({label})'}\n"
                 f"Distance: {shelter['distance_m']}m - ETA: {shelter.get('eta_minutes', '?')} min\n"
             )
             data["url"] = data["clickAction"] = (

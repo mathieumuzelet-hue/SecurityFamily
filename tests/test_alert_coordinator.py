@@ -543,3 +543,35 @@ async def test_a_straight_line_from_the_service_gives_the_driving_time() -> None
     ac = _coordinator([_place("bunker", 2490)], travel_mode="driving", routing_service=_Lines())
     best = await ac.get_recommended_shelter("person.a")
     assert (best["eta_minutes"], best["route_source"]) == (5.0, "haversine")
+
+
+async def test_a_routing_error_leaves_straight_lines_and_no_position_in_the_log(caplog) -> None:
+    class _Broken:
+        async def async_get_routes_batch(self, *args, **kwargs):
+            raise RuntimeError("48.85,2.35")
+
+    ac = _coordinator([_place("bunker")], routing_service=_Broken())
+    best = await ac.get_recommended_shelter("person.a")
+    assert (best["name"], best["route_source"]) == ("bunker", "haversine")
+    assert "RuntimeError" in caplog.text and "48.85" not in caplog.text
+
+
+def test_the_place_found_belongs_to_one_alert() -> None:
+    ac, place = _coordinator([]), _place("bunker")
+    ac.store_place(None, "person.a", place)  # no alert
+    assert ac.found_place("person.a") is None
+    ac.trigger("storm")
+    first = ac.alert_id
+    ac.store_place(first, "person.a", place)
+    assert ac.found_place("person.a") == place
+    assert ac.found_place("person.b") is None
+    ac.trigger("storm")
+    assert ac.found_place("person.a") is None
+    ac.store_place(first, "person.a", place)  # too late
+    assert ac.found_place("person.a") is None
+    ac.store_place(ac.alert_id, "person.a", place)
+    ac.store_place(ac.alert_id, "person.a", None)
+    assert ac.found_place("person.a") is None
+    ac.store_place(ac.alert_id, "person.a", place)
+    ac.cancel()
+    assert ac.found_place("person.a") is None

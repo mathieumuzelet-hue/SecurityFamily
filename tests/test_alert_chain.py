@@ -128,7 +128,7 @@ async def test_every_trigger_notifies_everyone(ha, phones, start, trigger, origi
 
     alice, bob = phones.of("alice")[0], phones.of("bob")[0]
     assert alice["title"] == bob["title"] == "Shelter Finder - storm"
-    assert "Abri: Abri (Abri)" in alice["message"]
+    assert "Abri: Abri\n" in alice["message"]
     assert "48.85,2.35" in alice["data"]["url"] == alice["data"]["clickAction"]
     # No position: same alert, no made-up destination.
     assert "ALERTE STORM" in bob["message"]
@@ -351,7 +351,7 @@ async def test_broken_routing_still_gives_a_shelter(ha, phones, start, failure) 
     with (
         patch.object(routing, "async_get_routes_batch", _routes),
         patch(f"{PKG}.alert_dispatcher.SHELTER_LOOKUP_TIMEOUT_S", 0.01),
-        # The sensors use the same routing; not the subject here.
+        # The sensors would wait for it longer; not the subject here.
         patch(f"{PKG}.sensor._RoutingBackedSensorMixin.async_update", AsyncMock()),
     ):
         await press(ha, "trigger_alert")
@@ -540,7 +540,7 @@ async def test_entities_and_phones_agree_before_during_and_after(ha, phones, sta
     for threat, best in (("earthquake", "open_space"), ("flood", "civic"), ("attack", "bunker")):
         await service(ha, "trigger_alert", threat_type=threat)
         assert recommended(ha) == (best, [threat])
-        assert f"Abri: {best} ({SHELTER_LABELS_FR[best]})" in phones.of("alice")[-1]["message"]
+        assert f"Abri: {best} ({SHELTER_LABELS_FR[best]})\n" in phones.of("alice")[-1]["message"]
         distance = ha.states.get("sensor.alice_shelter_distance").state
         eta = ha.states.get("sensor.alice_shelter_eta").state
         assert f"Distance: {distance}m - ETA: {eta} min" in phones.of("alice")[-1]["message"]
@@ -633,6 +633,180 @@ async def test_a_confirmation_does_not_start_the_search_again(ha, phones, start)
         await service(ha, "confirm_safe", person=ALICE)
     search.assert_not_called()
     assert ha.states.get(NEAREST).state == "Abri"
+
+
+def north(metres: float) -> dict:
+    return {**HOME, "latitude": HOME["latitude"] + metres / 111_195}
+
+
+def spot(name: str, metres: float, shelter_type: str = "civic") -> dict:
+    return {**SHELTERS[0], "osm_id": f"node/{name}", "name": name, **north(metres),
+            "shelter_type": shelter_type}
+
+
+def assert_same_place(hass, phones, name: str) -> None:
+    """The map and the last notification of Alice both show this place."""
+    message = phones.of("alice")[-1]["message"]
+    values = [
+        hass.states.get(f"sensor.alice_shelter_{key}").state
+        for key in ("nearest", "distance", "eta")
+    ]
+    assert values[0] == name
+    assert f"Abri: {name} (" in message
+    assert f"Distance: {values[1]}m - ETA: {values[2]} min" in message
+
+
+async def test_same_place_after_a_move_before_the_reminder(
+    ha, phones, start, overpass, freezer,
+) -> None:
+    overpass.return_value = [spot("sud", 0), spot("nord", 2000)]
+    await start()
+    await press(ha, "trigger_alert")
+    assert_same_place(ha, phones, "sud")
+    ha.states.async_set(ALICE, "not_home", north(2000))
+    await advance(ha, freezer, 4)
+    assert_same_place(ha, phones, "sud")  # like the phone, until the reminder
+    await advance(ha, freezer, 1.1)
+    assert len(phones.of("alice")) == 2
+    assert_same_place(ha, phones, "nord")
+
+
+async def test_same_place_when_the_routes_come_with_the_reminder(
+    ha, phones, start, overpass, freezer,
+) -> None:
+    overpass.return_value = [spot("rive", 200), spot("pont", 400)]
+    entry = await start()
+    answering = False
+
+    async def _routes(lat, lon, candidates, urgent=False):
+        if not answering:
+            freezer.tick(2.6)  # over ROUTING_TIMEOUT_S
+            await asyncio.Event().wait()
+        return {
+            c["id"]: RouteResult(*((3000, 2400) if c["name"] == "rive" else (450, 330)), "osrm")
+            for c in candidates
+        }
+
+    routing = ha.data[DOMAIN][entry.entry_id]["routing_service"]
+    with patch.object(routing, "async_get_routes_batch", _routes):
+        await press(ha, "trigger_alert")
+        assert_same_place(ha, phones, "rive")
+        answering = True
+        await advance(ha, freezer, 5.1)
+        assert len(phones.of("alice")) == 2
+        assert_same_place(ha, phones, "pont")
+
+
+async def test_same_place_when_routing_raises(ha, phones, start, overpass, freezer, caplog) -> None:
+    overpass.return_value = [spot("sud", 0), spot("nord", 2000)]
+    entry = await start()
+    routing = ha.data[DOMAIN][entry.entry_id]["routing_service"]
+    failure = AsyncMock(side_effect=RuntimeError("somewhere"))
+    with patch.object(routing, "async_get_routes_batch", failure):
+        await press(ha, "trigger_alert")
+        assert_same_place(ha, phones, "sud")
+        ha.states.async_set(ALICE, "not_home", north(2000))
+        await advance(ha, freezer, 5.1)
+        assert len(phones.of("alice")) == 2
+        assert_same_place(ha, phones, "nord")
+    assert "RuntimeError" in caplog.text and "somewhere" not in caplog.text
+
+
+async def test_the_map_does_not_wait_for_the_phones(ha, phones, start, overpass, freezer) -> None:
+    overpass.return_value = [spot("sud", 0), spot("nord", 2000)]
+    await start()
+    await press(ha, "trigger_alert")
+    ha.services.async_remove("notify", "mobile_app_alice")  # a place even without a phone
+    phones.gates["bob"] = gate = asyncio.Event()
+    ha.states.async_set(ALICE, "not_home", north(2000))
+    freezer.tick(timedelta(minutes=5.1))
+    async_fire_time_changed(ha, dt_util.utcnow())
+    for _ in range(20):
+        await asyncio.sleep(0)
+    shown, received = ha.states.get(NEAREST).state, len(phones.of("bob"))
+    gate.set()
+    await ha.async_block_till_done()
+    assert (shown, received) == ("nord", 1)
+
+
+async def test_one_search_per_person_when_an_alert_starts(ha, phones, start) -> None:
+    entry = await start()
+    coordinator = ha.data[DOMAIN][entry.entry_id]["alert_coordinator"]
+    search = AsyncMock(wraps=coordinator.get_recommended_shelter)
+    with patch.object(coordinator, "get_recommended_shelter", search):
+        await press(ha, "trigger_alert")
+    assert [c.args[0] for c in search.await_args_list].count(ALICE) == 1
+
+
+async def test_a_list_that_comes_during_an_alert_gives_a_place(ha, phones, start, overpass) -> None:
+    overpass.return_value = []
+    entry = await start()
+    await press(ha, "trigger_alert")
+    assert ha.states.get(NEAREST).state == "unknown"
+    ha.data[DOMAIN][entry.entry_id]["coordinator"].async_set_updated_data([spot("sud", 0)])
+    await ha.async_block_till_done()
+    assert ha.states.get(NEAREST).state == "sud"
+
+
+async def test_someone_located_during_an_alert_gets_a_place(ha, phones, start) -> None:
+    entry = await start()
+    await press(ha, "trigger_alert")
+    # Not through the shelter list, which has its own listener.
+    ha.data[DOMAIN][entry.entry_id]["coordinator"]._unlocated.clear()
+    ha.states.async_set(BOB, "not_home", HOME)
+    await ha.async_block_till_done()
+    assert ha.states.get("sensor.bob_shelter_nearest").state == "Abri"
+
+
+async def move(hass, position: dict) -> None:
+    hass.states.async_set(ALICE, "not_home", position)
+    await hass.async_block_till_done()
+
+
+async def test_the_sensors_follow_someone_who_moves(ha, phones, start, overpass, freezer) -> None:
+    overpass.return_value = [spot("sud", 0), spot("nord", 2000)]
+    entry = await start()
+    server = Server(lambda url: table(*[777] * url.count(";")))
+    routing = ha.data[DOMAIN][entry.entry_id]["routing_service"]
+    routing.enabled, routing.session = True, server
+    with (
+        patch(f"{PKG}.routing._PUBLIC_GATES", {}),
+        patch(f"{PKG}.routing.PUBLIC_INTERVAL_S", 0.01),
+    ):
+        await move(ha, north(50))
+        await advance(ha, freezer, 1)
+        assert server.calls == []
+        await move(ha, north(150))
+        await advance(ha, freezer, 1)
+        assert len(server.calls) == 1  # for the three sensors
+        # A phone on the move: one search, from the last position.
+        for metres in range(300, 2100, 100):
+            await move(ha, north(metres))
+        assert len(server.calls) == 1
+        await advance(ha, freezer, 1)
+        assert len(server.calls) == 2
+        assert f"/{HOME['longitude']},{round(north(2000)['latitude'], 6)};" in server.calls[1]
+        # Coming back at once needs nothing.
+        await move(ha, north(1000))
+        await move(ha, north(2000))
+        # Without a position, the last place stays.
+        ha.states.async_set(ALICE, "unknown")
+        await advance(ha, freezer, 1)
+        assert len(server.calls) == 2
+        assert ha.states.get(NEAREST).state != "unknown"
+
+
+async def test_the_star_moves_to_the_new_town(ha, phones, start, overpass, freezer) -> None:
+    overpass.return_value = [spot("sud", 0), spot("nord", 90_000)]
+    entry = await start()
+    assert ha.states.get(NEAREST).state == "sud"
+    await move(ha, north(90_000))
+    await advance(ha, freezer, 1)
+    assert ha.states.get(NEAREST).state == "nord"
+    await move(ha, HOME)  # a search is planned
+    assert await ha.config_entries.async_unload(entry.entry_id)
+    await advance(ha, freezer, 1)
+    assert ha.states.get(NEAREST).state == "unavailable"
 
 
 async def test_a_failed_search_does_not_keep_the_previous_place(ha, phones, start, caplog) -> None:

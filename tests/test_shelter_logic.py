@@ -57,6 +57,11 @@ def test_five_minutes_cost_one_point() -> None:
     assert best["score"] == pytest.approx(7)
 
 
+def test_the_score_is_rounded() -> None:
+    best = rank_shelters([place("school", 100)], [], **HERE)[0]
+    assert best["score"] == 4.93  # 31 / 6 - 1.2 / 5
+
+
 def test_attack_close_town_hall_before_far_police() -> None:
     shelters = [place("police", 2500), place("civic", 100)]
     assert ranking(shelters, ["attack"]) == ["civic", "police"]

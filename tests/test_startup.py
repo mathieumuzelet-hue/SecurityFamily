@@ -123,7 +123,7 @@ async def test_everything_works_while_overpass_is_slow(ha, phones, overpass, not
     assert "1 shelter(s) found" in notices[-1]
     # The next reminders use the list.
     await ha.data[DOMAIN][entry_id(ha)]["dispatcher"]._announce([ALICE])
-    assert "Abri: Abri (Abri)" in phones.of("alice")[-1]["message"]
+    assert "Abri: Abri\n" in phones.of("alice")[-1]["message"]
 
 
 def entry_id(hass) -> str:

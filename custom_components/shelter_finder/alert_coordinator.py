@@ -58,6 +58,8 @@ class AlertCoordinator:
         self._persons_safe: list[str] = []
         self._notification_counts: dict[str, int] = {}
         self._is_drill: bool = False
+        # The place last found for each person, for the active alert.
+        self._places: dict[str, dict[str, Any]] = {}
 
     @property
     def is_active(self) -> bool:
@@ -117,6 +119,7 @@ class AlertCoordinator:
         self._persons_safe = []
         self._notification_counts = {p: 0 for p in self.persons}
         self._is_drill = drill
+        self._places = {}
 
     def cancel(self) -> None:
         self._is_active = False
@@ -127,12 +130,36 @@ class AlertCoordinator:
         self._persons_safe = []
         self._notification_counts = {}
         self._is_drill = False
+        self._places = {}
 
     def confirm_safe(self, person_entity_id: str) -> None:
         if not self._is_active:
             return
         if person_entity_id not in self._persons_safe:
             self._persons_safe.append(person_entity_id)
+
+    def store_place(
+        self, alert_id: str | None, person_entity_id: str, place: dict[str, Any] | None,
+    ) -> None:
+        """Keep the place a person was told about, unless the alert is another one."""
+        if not self._is_active or alert_id != self._alert_id:
+            return
+        if place is None:
+            self._places.pop(person_entity_id, None)
+        else:
+            self._places[person_entity_id] = place
+
+    def found_place(self, person_entity_id: str) -> dict[str, Any] | None:
+        """Return the place this person was last told about in the active alert."""
+        return self._places.get(person_entity_id)
+
+    def position_of(self, person_entity_id: str) -> tuple[float, float] | None:
+        state = self.hass.states.get(person_entity_id)
+        if state is None:
+            return None
+        lat = state.attributes.get("latitude")
+        lon = state.attributes.get("longitude")
+        return None if lat is None or lon is None else (lat, lon)
 
     async def get_best_shelter(
         self, person_entity_id: str, use_routing: bool = True,
@@ -151,13 +178,10 @@ class AlertCoordinator:
         started with, and the caller must check.
         """
         in_alert, threats = self._is_active, self.rated_threats
-        state = self.hass.states.get(person_entity_id)
-        if state is None:
+        position = self.position_of(person_entity_id)
+        if position is None:
             return None
-        lat = state.attributes.get("latitude")
-        lon = state.attributes.get("longitude")
-        if lat is None or lon is None:
-            return None
+        lat, lon = position
         shelters = self.shelter_coordinator.data or []
         if not shelters:
             return None
@@ -220,6 +244,7 @@ class AlertCoordinator:
         if use_routing and self.routing_service is not None:
             # A real route is rarely faster than the straight line, so the best
             # shelters are among the first ones.
+            # Approximate if OSRM is set to another travel mode than `travel_mode`.
             candidates = ranked[:MAX_DESTINATIONS]
             try:
                 async with asyncio.timeout(ROUTING_TIMEOUT_S if in_alert else None):
@@ -228,6 +253,11 @@ class AlertCoordinator:
                     )
             except TimeoutError:
                 _LOGGER.warning("Routing is too slow, using straight-line distances")
+            except Exception as err:  # noqa: BLE001 - a place matters more than a route
+                # Not its text, which may hold a position.
+                _LOGGER.warning(
+                    "Routing failed (%s), using straight-line distances", type(err).__name__,
+                )
         if routes:
             # Without those that cannot be reached.
             ranked = rank_shelters(
