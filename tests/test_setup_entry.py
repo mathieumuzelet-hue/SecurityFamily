@@ -95,3 +95,17 @@ async def test_default_routing_is_pedestrian(ha) -> None:
     routing = ha.data[DOMAIN][entry.entry_id]["routing_service"]
     assert routing.url == OSRM_PUBLIC_URLS["walking"]
     assert routing.transport_mode == "foot"
+
+
+@pytest.mark.asyncio
+async def test_saved_georisques_option_is_ignored_with_a_warning(ha, caplog) -> None:
+    entry = await setup(ha, {"provider_georisques": True, "provider_alert_radius_km": 10})
+    assert entry.state is ConfigEntryState.LOADED
+    assert ha.data[DOMAIN][entry.entry_id]["alert_provider_manager"] is None
+    assert "Georisques" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_no_georisques_warning_when_it_was_off(ha, caplog) -> None:
+    await setup(ha, {"provider_georisques": False})
+    assert "Georisques" not in caplog.text

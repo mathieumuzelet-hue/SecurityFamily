@@ -18,7 +18,6 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .alert_coordinator import AlertCoordinator
 from .alert_provider_manager import AlertProviderManager
-from .alert_providers.georisques import GeorisquesProvider
 from .alert_providers.meteo_france import MeteoFranceProvider
 from .cache import ShelterCache
 from .const import (
@@ -35,11 +34,11 @@ from .const import (
     CONF_PERSONS,
     CONF_PROVIDER_ALERT_RADIUS_KM,
     CONF_PROVIDER_AUTO_CANCEL,
-    CONF_PROVIDER_GEORISQUES,
     CONF_PROVIDER_METEO_FRANCE,
     CONF_PROVIDER_MIN_SEVERITY,
     CONF_PROVIDER_POLL_INTERVAL,
     CONF_RE_NOTIFICATION_INTERVAL,
+    CONF_REMOVED_GEORISQUES,
     CONF_SEARCH_RADIUS,
     CONF_OSRM_TRANSPORT_MODE,
     CONF_TTS_ENABLED,
@@ -111,9 +110,15 @@ def _build_alert_provider_manager(
     trigger_callback,
 ) -> AlertProviderManager | None:
     """Build the FR-Alert manager from config; returns None if no provider is enabled."""
+    if config.get(CONF_REMOVED_GEORISQUES):
+        _LOGGER.warning(
+            "The Georisques source was removed in v0.6.6 (it lists permanent "
+            "risks, not alerts) and is ignored. Enable Meteo-France in the "
+            "options to receive automatic alerts; saving the options clears "
+            "this warning"
+        )
+
     providers = []
-    if config.get(CONF_PROVIDER_GEORISQUES, False):
-        providers.append(GeorisquesProvider(session=session))
     if config.get(CONF_PROVIDER_METEO_FRANCE, False):
         providers.append(MeteoFranceProvider(session=session))
     if not providers:

@@ -3,7 +3,6 @@ from custom_components.shelter_finder import const
 
 
 def test_provider_conf_keys_present():
-    assert const.CONF_PROVIDER_GEORISQUES == "provider_georisques"
     assert const.CONF_PROVIDER_METEO_FRANCE == "provider_meteo_france"
     assert const.CONF_PROVIDER_POLL_INTERVAL == "provider_poll_interval"
     assert const.CONF_PROVIDER_ALERT_RADIUS_KM == "provider_alert_radius_km"

@@ -127,14 +127,12 @@ TRAVEL_SPEEDS = {
 # ---------------------------------------------------------------------------
 # v0.6 — FR-Alert providers (Sources & Rayon)
 # ---------------------------------------------------------------------------
-CONF_PROVIDER_GEORISQUES = "provider_georisques"
 CONF_PROVIDER_METEO_FRANCE = "provider_meteo_france"
 CONF_PROVIDER_POLL_INTERVAL = "provider_poll_interval"
 CONF_PROVIDER_MIN_SEVERITY = "provider_min_severity"
 CONF_PROVIDER_AUTO_CANCEL = "provider_auto_cancel"
 CONF_PROVIDER_ALERT_RADIUS_KM = "provider_alert_radius_km"
 
-DEFAULT_PROVIDER_GEORISQUES = False
 DEFAULT_PROVIDER_METEO_FRANCE = False
 DEFAULT_PROVIDER_POLL_INTERVAL = 60  # seconds
 PROVIDER_POLL_INTERVAL_MIN = 30
@@ -142,6 +140,10 @@ PROVIDER_POLL_INTERVAL_MAX = 300
 DEFAULT_PROVIDER_MIN_SEVERITY = "severe"
 DEFAULT_PROVIDER_AUTO_CANCEL = True
 DEFAULT_PROVIDER_ALERT_RADIUS_KM = 10  # km
+
+# Removed in v0.6.6 (it lists permanent risks, not alerts). May still be
+# present in the options of older installs: ignored with a warning.
+CONF_REMOVED_GEORISQUES = "provider_georisques"
 
 SEVERITY_LEVELS = ["minor", "moderate", "severe", "extreme"]
 SEVERITY_RANK: dict[str, int] = {level: idx for idx, level in enumerate(SEVERITY_LEVELS)}

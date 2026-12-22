@@ -12,7 +12,6 @@ from custom_components.shelter_finder.const import (
     CONF_CACHE_TTL,
     CONF_PROVIDER_ALERT_RADIUS_KM,
     CONF_PROVIDER_AUTO_CANCEL,
-    CONF_PROVIDER_GEORISQUES,
     CONF_PROVIDER_METEO_FRANCE,
     CONF_PROVIDER_MIN_SEVERITY,
     CONF_PROVIDER_POLL_INTERVAL,
@@ -42,7 +41,6 @@ def test_step_init_renders_sources_and_radius_fields() -> None:
         CONF_SEARCH_RADIUS,
         CONF_ADAPTIVE_RADIUS,
         CONF_CACHE_TTL,
-        CONF_PROVIDER_GEORISQUES,
         CONF_PROVIDER_METEO_FRANCE,
         CONF_PROVIDER_POLL_INTERVAL,
         CONF_PROVIDER_MIN_SEVERITY,
@@ -62,7 +60,6 @@ def test_step_init_submit_advances_to_routing() -> None:
         CONF_SEARCH_RADIUS: 3000,
         CONF_ADAPTIVE_RADIUS: True,
         CONF_CACHE_TTL: 12,
-        CONF_PROVIDER_GEORISQUES: True,
         CONF_PROVIDER_METEO_FRANCE: False,
         CONF_PROVIDER_POLL_INTERVAL: 90,
         CONF_PROVIDER_MIN_SEVERITY: "moderate",
@@ -73,7 +70,6 @@ def test_step_init_submit_advances_to_routing() -> None:
     assert result["type"] == "form"
     assert result["step_id"] == "routing"
     # Submitted values must be persisted on the flow for the final create_entry.
-    assert flow._options[CONF_PROVIDER_GEORISQUES] is True
     assert flow._options[CONF_PROVIDER_POLL_INTERVAL] == 90
 
 
@@ -187,7 +183,6 @@ def test_step_advanced_submit_creates_entry_with_all_options() -> None:
         CONF_SEARCH_RADIUS: 3000,
         CONF_ADAPTIVE_RADIUS: False,
         CONF_CACHE_TTL: 48,
-        CONF_PROVIDER_GEORISQUES: True,
         CONF_PROVIDER_METEO_FRANCE: True,
         CONF_PROVIDER_POLL_INTERVAL: 60,
         CONF_PROVIDER_MIN_SEVERITY: "severe",
@@ -217,7 +212,7 @@ def test_step_advanced_submit_creates_entry_with_all_options() -> None:
     data = result["data"]
     # Spot-check one key from each step.
     assert data[CONF_SEARCH_RADIUS] == 3000
-    assert data[CONF_PROVIDER_GEORISQUES] is True
+    assert data[CONF_PROVIDER_METEO_FRANCE] is True
     assert data[CONF_OSRM_ENABLED] is True
     assert data[CONF_TTS_VOLUME] == 80
     assert data[CONF_OVERPASS_URL] == "https://overpass.example.org/api/interpreter"
@@ -227,7 +222,7 @@ def test_step_advanced_submit_creates_entry_with_all_options() -> None:
 def test_existing_options_are_used_as_defaults() -> None:
     existing = {
         CONF_SEARCH_RADIUS: 4500,
-        CONF_PROVIDER_GEORISQUES: True,
+        CONF_PROVIDER_METEO_FRANCE: True,
         CONF_OSRM_ENABLED: True,
         CONF_OSRM_URL: "http://osrm.local:5000",
         CONF_TTS_ENABLED: True,
@@ -248,7 +243,7 @@ def test_existing_options_are_used_as_defaults() -> None:
         raise KeyError(key)
 
     assert _default_for(init_schema, CONF_SEARCH_RADIUS) == 4500
-    assert _default_for(init_schema, CONF_PROVIDER_GEORISQUES) is True
+    assert _default_for(init_schema, CONF_PROVIDER_METEO_FRANCE) is True
     assert _default_for(routing_schema, CONF_OSRM_ENABLED) is True
     assert _default_for(routing_schema, CONF_OSRM_URL) == "http://osrm.local:5000"
     assert _default_for(notif_schema, CONF_TTS_ENABLED) is True

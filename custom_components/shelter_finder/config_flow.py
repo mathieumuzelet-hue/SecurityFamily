@@ -32,7 +32,6 @@ from .const import (
     CONF_PERSONS,
     CONF_PROVIDER_ALERT_RADIUS_KM,
     CONF_PROVIDER_AUTO_CANCEL,
-    CONF_PROVIDER_GEORISQUES,
     CONF_PROVIDER_METEO_FRANCE,
     CONF_PROVIDER_MIN_SEVERITY,
     CONF_PROVIDER_POLL_INTERVAL,
@@ -53,7 +52,6 @@ from .const import (
     DEFAULT_OVERPASS_URL,
     DEFAULT_PROVIDER_ALERT_RADIUS_KM,
     DEFAULT_PROVIDER_AUTO_CANCEL,
-    DEFAULT_PROVIDER_GEORISQUES,
     DEFAULT_PROVIDER_METEO_FRANCE,
     DEFAULT_PROVIDER_MIN_SEVERITY,
     DEFAULT_PROVIDER_POLL_INTERVAL,
@@ -183,10 +181,6 @@ class ShelterFinderOptionsFlow(OptionsFlow):
                 CONF_CACHE_TTL,
                 default=cur.get(CONF_CACHE_TTL, DEFAULT_CACHE_TTL),
             ): vol.All(int, vol.Range(min=1, max=168)),
-            vol.Required(
-                CONF_PROVIDER_GEORISQUES,
-                default=cur.get(CONF_PROVIDER_GEORISQUES, DEFAULT_PROVIDER_GEORISQUES),
-            ): bool,
             vol.Required(
                 CONF_PROVIDER_METEO_FRANCE,
                 default=cur.get(CONF_PROVIDER_METEO_FRANCE, DEFAULT_PROVIDER_METEO_FRANCE),

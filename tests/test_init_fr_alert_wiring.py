@@ -10,13 +10,12 @@ from custom_components.shelter_finder import const
 
 
 @pytest.mark.asyncio
-async def test_build_alert_provider_manager_both_enabled():
+async def test_build_alert_provider_manager_enabled():
     hass = MagicMock()
     hass.helpers = MagicMock()
     session = MagicMock()
 
     config = {
-        const.CONF_PROVIDER_GEORISQUES: True,
         const.CONF_PROVIDER_METEO_FRANCE: True,
         const.CONF_PROVIDER_POLL_INTERVAL: 90,
         const.CONF_PROVIDER_ALERT_RADIUS_KM: 15,
@@ -33,7 +32,7 @@ async def test_build_alert_provider_manager_both_enabled():
     )
 
     assert manager is not None
-    assert len(manager._providers) == 2
+    assert len(manager._providers) == 1
     assert manager._polling_interval == 90
     assert manager._radius_km == 15
     assert manager._auto_cancel is False
@@ -41,11 +40,10 @@ async def test_build_alert_provider_manager_both_enabled():
 
 
 @pytest.mark.asyncio
-async def test_build_alert_provider_manager_none_enabled_returns_none():
+async def test_build_alert_provider_manager_disabled_returns_none():
     hass = MagicMock()
     session = MagicMock()
     config = {
-        const.CONF_PROVIDER_GEORISQUES: False,
         const.CONF_PROVIDER_METEO_FRANCE: False,
     }
     manager = sf_init._build_alert_provider_manager(
@@ -63,8 +61,7 @@ async def test_build_alert_provider_manager_clamps_polling_interval():
     hass = MagicMock()
     session = MagicMock()
     config = {
-        const.CONF_PROVIDER_GEORISQUES: True,
-        const.CONF_PROVIDER_METEO_FRANCE: False,
+        const.CONF_PROVIDER_METEO_FRANCE: True,
         const.CONF_PROVIDER_POLL_INTERVAL: 5,   # below min
     }
     manager = sf_init._build_alert_provider_manager(

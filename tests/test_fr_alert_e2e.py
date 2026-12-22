@@ -11,10 +11,6 @@ from unittest.mock import MagicMock
 import pytest
 
 from custom_components.shelter_finder.alert_provider_manager import AlertProviderManager
-from custom_components.shelter_finder.alert_providers.georisques import (
-    GEORISQUES_BASE_URL,
-    GeorisquesProvider,
-)
 from custom_components.shelter_finder.alert_providers.meteo_france import (
     METEO_FRANCE_URL,
     MeteoFranceProvider,
@@ -83,27 +79,12 @@ class _StubCoord:
 
 
 @pytest.mark.asyncio
-async def test_end_to_end_georisques_and_meteo_france():
+async def test_end_to_end_meteo_france():
     hass = MagicMock()
     zone = MagicMock()
     zone.attributes = {"latitude": 48.85, "longitude": 2.35}
     hass.states.get = MagicMock(return_value=zone)
 
-    gr_payload = {
-        "data": [
-            {
-                "id_gaspar": "CRUE-1",
-                "risque": "Inondation",
-                "niveau": "severe",
-                "libelle": "Crue Seine",
-                "description": "",
-                "latitude": 48.86,
-                "longitude": 2.34,
-                "date_debut": "2026-04-14T08:00:00Z",
-                "date_fin": None,
-            }
-        ]
-    }
     mf_payload = {
         "product": {
             "periods": [
@@ -129,7 +110,6 @@ async def test_end_to_end_georisques_and_meteo_france():
     }
 
     session = _MultiRouteSession()
-    session.add(GEORISQUES_BASE_URL, gr_payload)
     session.add(METEO_FRANCE_URL, mf_payload)
 
     coord = _StubCoord()
@@ -137,7 +117,6 @@ async def test_end_to_end_georisques_and_meteo_france():
     mgr = AlertProviderManager(
         hass=hass,
         providers=[
-            GeorisquesProvider(session=session),
             MeteoFranceProvider(session=session),
         ],
         alert_coordinator=coord,
@@ -150,7 +129,7 @@ async def test_end_to_end_georisques_and_meteo_france():
 
     await mgr.async_poll_once()
 
-    # First qualifying alert (either source) should trigger exactly one call.
+    # The qualifying alert should trigger exactly one call.
     assert len(coord.trigger_calls) == 1
     threat, by = coord.trigger_calls[0]
     assert threat in {"flood", "storm"}

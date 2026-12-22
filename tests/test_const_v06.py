@@ -7,7 +7,6 @@ import custom_components.shelter_finder.const as const
 
 def test_v06_conf_keys_exist() -> None:
     # Sources & Rayon
-    assert const.CONF_PROVIDER_GEORISQUES == "provider_georisques"
     assert const.CONF_PROVIDER_METEO_FRANCE == "provider_meteo_france"
     assert const.CONF_PROVIDER_POLL_INTERVAL == "provider_poll_interval"
     assert const.CONF_PROVIDER_MIN_SEVERITY == "provider_min_severity"
