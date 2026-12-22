@@ -160,10 +160,37 @@ def test_trigger_invalid_threat_type(alert_coord: AlertCoordinator) -> None:
 def test_should_re_notify(alert_coord: AlertCoordinator) -> None:
     alert_coord.trigger("storm", triggered_by="manual")
     assert alert_coord.should_re_notify("person.alice") is True
+    alert_coord.record_notification("person.alice")  # first notification
     alert_coord.record_notification("person.alice")
     alert_coord.record_notification("person.alice")
+    assert alert_coord.should_re_notify("person.alice") is True
+    alert_coord.record_notification("person.alice")  # third reminder
+    assert alert_coord.should_re_notify("person.alice") is False
+
+def test_zero_re_notifications_means_none(alert_coord: AlertCoordinator) -> None:
+    alert_coord.max_re_notifications = 0
+    alert_coord.trigger("storm")
+    assert alert_coord.should_re_notify("person.alice") is False
     alert_coord.record_notification("person.alice")
     assert alert_coord.should_re_notify("person.alice") is False
+
+def test_each_alert_has_its_own_id(alert_coord: AlertCoordinator) -> None:
+    assert alert_coord.alert_id is None
+    alert_coord.trigger("storm")
+    first = alert_coord.alert_id
+    alert_coord.trigger("storm")
+    assert first and alert_coord.alert_id and alert_coord.alert_id != first
+    alert_coord.cancel()
+    assert alert_coord.alert_id is None
+
+@pytest.mark.asyncio
+async def test_best_shelter_without_routing(alert_coord: AlertCoordinator, mock_hass: MagicMock) -> None:
+    mock_hass.states.get.return_value.attributes = {"latitude": 48.8566, "longitude": 2.3522}
+    alert_coord.routing_service = MagicMock()
+    alert_coord.trigger("storm")
+    best = await alert_coord.get_best_shelter("person.alice", use_routing=False)
+    assert best["route_source"] == "haversine"
+    alert_coord.routing_service.async_get_routes_batch.assert_not_called()
 
 def test_should_not_re_notify_safe_person(alert_coord: AlertCoordinator) -> None:
     alert_coord.trigger("storm", triggered_by="manual")

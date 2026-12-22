@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -38,6 +39,7 @@ class AlertCoordinator:
         self.max_re_notifications = max_re_notifications
         self.routing_service = routing_service
         self._is_active = False
+        self._alert_id: str | None = None
         self._threat_type: str | None = None
         self._triggered_by: str | None = None
         self._triggered_at: datetime | None = None
@@ -48,6 +50,11 @@ class AlertCoordinator:
     @property
     def is_active(self) -> bool:
         return self._is_active
+
+    @property
+    def alert_id(self) -> str | None:
+        """Identify the active alert; every trigger starts a new one."""
+        return self._alert_id
 
     @property
     def threat_type(self) -> str | None:
@@ -79,6 +86,7 @@ class AlertCoordinator:
         if threat_type not in THREAT_TYPES:
             raise ValueError(f"Unknown threat type: {threat_type}")
         self._is_active = True
+        self._alert_id = uuid.uuid4().hex
         self._threat_type = threat_type
         self._triggered_by = triggered_by
         self._triggered_at = datetime.now(timezone.utc)
@@ -88,6 +96,7 @@ class AlertCoordinator:
 
     def cancel(self) -> None:
         self._is_active = False
+        self._alert_id = None
         self._threat_type = None
         self._triggered_by = None
         self._triggered_at = None
@@ -101,7 +110,9 @@ class AlertCoordinator:
         if person_entity_id not in self._persons_safe:
             self._persons_safe.append(person_entity_id)
 
-    async def get_best_shelter(self, person_entity_id: str) -> dict[str, Any] | None:
+    async def get_best_shelter(
+        self, person_entity_id: str, use_routing: bool = True,
+    ) -> dict[str, Any] | None:
         if not self._is_active or self._threat_type is None:
             return None
         state = self.hass.states.get(person_entity_id)
@@ -164,7 +175,7 @@ class AlertCoordinator:
         route_source = "haversine"
         extra_distances: dict[str, float] = {}
         eta_lookup: dict[str, float] = {}
-        if self.routing_service is not None:
+        if use_routing and self.routing_service is not None:
             routes = await self.routing_service.async_get_routes_batch(
                 lat, lon, normalized, top_n=10,
             )
@@ -195,8 +206,10 @@ class AlertCoordinator:
             return False
         if person_entity_id in self._persons_safe:
             return False
+        # The first notification is not a reminder.
         count = self._notification_counts.get(person_entity_id, 0)
-        return count < self.max_re_notifications
+        return max(count, 1) <= self.max_re_notifications
 
     def record_notification(self, person_entity_id: str) -> None:
+        """Count a notification: the first one, then each reminder."""
         self._notification_counts[person_entity_id] = self._notification_counts.get(person_entity_id, 0) + 1
