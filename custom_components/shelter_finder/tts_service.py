@@ -33,6 +33,16 @@ def build_message(
     return body
 
 
+def build_no_shelter_message(threat_type: str, is_drill: bool) -> str:
+    """Build the French TTS message when no shelter is known (ASCII-only)."""
+    label = THREAT_LABELS_FR.get(threat_type, threat_type)
+    prefix = "Ceci est un exercice. " if is_drill else ""
+    return (
+        f"{prefix}Alerte {label}. Aucun abri connu. "
+        "Suivez les consignes des autorites."
+    )
+
+
 def resolve_tts_service(hass: Any, configured: str | None) -> str | None:
     """Return the TTS service name to use, or None if none available.
 
@@ -81,6 +91,7 @@ import math
 
 _CHARS_PER_SECOND = 15
 _MIN_DURATION_SECONDS = 3
+_VOLUME_TIMEOUT_SECONDS = 5
 
 
 def estimate_duration_seconds(message: str) -> int:
@@ -105,6 +116,7 @@ class TTSService:
         self.configured_service = configured_service
         self.configured_players = list(configured_players or [])
         self.volume = volume
+        self._lock = asyncio.Lock()
 
     async def async_announce(
         self,
@@ -115,10 +127,30 @@ class TTSService:
         """Announce the alert on configured (or auto-detected) media_players.
 
         `shelters_by_person` maps person_entity_id -> best-shelter dict with
-        keys "name", "distance_m", "eta_minutes".
+        keys "name", "distance_m", "eta_minutes". It may be empty.
         """
         if not self.enabled:
             return
+        # One at a time: an overlapping announcement would take the alert
+        # volume for the normal one and restore it at the end.
+        async with self._lock:
+            await self._announce(threat_type, shelters_by_person, is_drill)
+
+    async def _set_volume(self, entity_id: str, volume: float) -> None:
+        # Bounded: a speaker that hangs must not block the next alert.
+        async with asyncio.timeout(_VOLUME_TIMEOUT_SECONDS):
+            await self.hass.services.async_call(
+                "media_player", "volume_set",
+                {"entity_id": entity_id, "volume_level": volume},
+                blocking=True,
+            )
+
+    async def _announce(
+        self,
+        threat_type: str,
+        shelters_by_person: dict[str, dict[str, Any]],
+        is_drill: bool,
+    ) -> None:
         service = resolve_tts_service(self.hass, self.configured_service)
         if service is None:
             _LOGGER.warning(
@@ -129,26 +161,27 @@ class TTSService:
         if not targets:
             _LOGGER.warning("No media_player targets available; skipping voice announcement")
             return
-        if not shelters_by_person:
-            _LOGGER.debug("No shelters to announce; skipping voice announcement")
-            return
 
         # Pick the closest person's shelter to build the message.
         # (Per-speaker personalization is out of scope for v0.6; spec says
         # "closest person's shelter, or one message per person if multiple
         # speakers" — we implement the "closest person" variant as the
         # single-message flow; per-person routing can be added later.)
-        first_person, best = min(
-            shelters_by_person.items(),
-            key=lambda kv: kv[1].get("distance_m", math.inf),
-        )
-        message = build_message(
-            threat_type=threat_type,
-            shelter_name=best.get("name", "abri"),
-            distance_m=int(best.get("distance_m", 0)),
-            eta_minutes=best.get("eta_minutes"),
-            is_drill=is_drill,
-        )
+        first_person: str | None = None
+        if shelters_by_person:
+            first_person, best = min(
+                shelters_by_person.items(),
+                key=lambda kv: kv[1].get("distance_m", math.inf),
+            )
+            message = build_message(
+                threat_type=threat_type,
+                shelter_name=best.get("name", "abri"),
+                distance_m=int(best.get("distance_m", 0)),
+                eta_minutes=best.get("eta_minutes"),
+                is_drill=is_drill,
+            )
+        else:
+            message = build_no_shelter_message(threat_type, is_drill)
 
         # 1. Save current volumes (None when unavailable -> skip restore).
         saved: dict[str, float | None] = {}
@@ -162,11 +195,7 @@ class TTSService:
         # 2. Set alert volume on each target (blocking so speak happens after).
         for eid in targets:
             try:
-                await self.hass.services.async_call(
-                    "media_player", "volume_set",
-                    {"entity_id": eid, "volume_level": self.volume},
-                    blocking=True,
-                )
+                await self._set_volume(eid, self.volume)
             except Exception:
                 _LOGGER.exception("Failed to set volume on %s", eid)
 
@@ -190,11 +219,7 @@ class TTSService:
             if prev is None:
                 continue
             try:
-                await self.hass.services.async_call(
-                    "media_player", "volume_set",
-                    {"entity_id": eid, "volume_level": prev},
-                    blocking=True,
-                )
+                await self._set_volume(eid, prev)
             except Exception:
                 _LOGGER.exception("Failed to restore volume on %s", eid)
 

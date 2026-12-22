@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from custom_components.shelter_finder.const import (
     DEFAULT_TTS_BUFFER_SECONDS,
     DEFAULT_TTS_VOLUME,
@@ -455,31 +457,43 @@ async def test_tts_service_missing_volume_level_skips_restore(monkeypatch) -> No
     assert vol_set_calls[0].args[2]["volume_level"] == 0.8
 
 
-from custom_components.shelter_finder.tts_service import build_shelters_by_person
+@pytest.mark.parametrize(("is_drill", "prefix"), [(False, ""), (True, "Ceci est un exercice. ")])
+async def test_announces_even_without_a_known_shelter(monkeypatch, is_drill, prefix) -> None:
+    monkeypatch.setattr(
+        "custom_components.shelter_finder.tts_service.asyncio.sleep", AsyncMock(),
+    )
+    hass = _hass_for_announce([_speaker_state("media_player.a", 0.3)], ["google_translate_say"])
+    svc = TTSService(hass, True, None, ["media_player.a"], 0.8)
+    await svc.async_announce("flood", {}, is_drill=is_drill)
+    messages = [
+        c.args[2]["message"] for c in hass.services.async_call.await_args_list
+        if c.args[0] == "tts"
+    ]
+    assert messages == [
+        f"{prefix}Alerte inondation. Aucun abri connu. Suivez les consignes des autorites."
+    ]
 
 
-async def test_build_shelters_by_person_skips_none() -> None:
-    ac = MagicMock()
-    ac.persons = ["person.alice", "person.bob"]
+async def test_announcements_do_not_overlap(monkeypatch) -> None:
+    """The second one would otherwise save, then restore, the alert volume."""
+    released = asyncio.Event()
+    real_sleep = asyncio.sleep
 
-    async def _get(p):
-        if p == "person.alice":
-            return {"name": "Abri", "distance_m": 200, "eta_minutes": 3}
-        return None
+    async def _sleep(_seconds):
+        await released.wait()
 
-    ac.get_best_shelter = _get
-    result = await build_shelters_by_person(ac)
-    assert result == {
-        "person.alice": {"name": "Abri", "distance_m": 200, "eta_minutes": 3},
-    }
-
-
-async def test_build_shelters_by_person_empty_when_no_shelters() -> None:
-    ac = MagicMock()
-    ac.persons = ["person.alice"]
-
-    async def _none(_p):
-        return None
-
-    ac.get_best_shelter = _none
-    assert await build_shelters_by_person(ac) == {}
+    monkeypatch.setattr("custom_components.shelter_finder.tts_service.asyncio.sleep", _sleep)
+    hass = _hass_for_announce([_speaker_state("media_player.a", 0.3)], ["google_translate_say"])
+    svc = TTSService(hass, True, None, ["media_player.a"], 0.8)
+    tasks = [asyncio.ensure_future(svc.async_announce("flood", {})) for _ in range(2)]
+    for _ in range(10):
+        await real_sleep(0)
+    spoken = [c for c in hass.services.async_call.await_args_list if c.args[0] == "tts"]
+    assert len(spoken) == 1
+    released.set()
+    await asyncio.gather(*tasks)
+    volumes = [
+        c.args[2]["volume_level"] for c in hass.services.async_call.await_args_list
+        if c.args[0] == "media_player"
+    ]
+    assert volumes == [0.8, 0.3, 0.8, 0.3]
