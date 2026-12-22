@@ -27,6 +27,7 @@
     "step": {
       "init": {
         "title": "Shelter Finder Options",
+        "description": "Automatic alerts use the Météo-France vigilance map (mainland France and Corsica). They need a free API key: create an account on {portal_url}, subscribe to the vigilance API (DPVigilance), then generate an \"API Key\" token.",
         "data": {
           "search_radius": "Search radius (meters)",
           "default_travel_mode": "Default travel mode",
@@ -34,9 +35,40 @@
           "cache_ttl": "Cache duration (hours)",
           "adaptive_radius": "Adaptive search radius",
           "re_notification_interval": "Re-notification interval (minutes)",
-          "max_re_notifications": "Maximum re-notifications"
+          "max_re_notifications": "Maximum re-notifications",
+          "provider_meteo_france": "Automatic Météo-France alerts",
+          "meteo_france_api_key": "Météo-France API key",
+          "department": "Department (optional)",
+          "provider_poll_interval": "Alert check interval (seconds)",
+          "provider_min_severity": "Minimum severity (severe = orange, extreme = red)",
+          "provider_auto_cancel": "Cancel automatically when the alert is over"
+        },
+        "data_description": {
+          "meteo_france_api_key": "Without a key, no automatic alert can be received.",
+          "department": "Code such as 75 or 2A. Leave empty to find it from the position of zone.home, which is then sent to geo.api.gouv.fr."
         }
       }
+    },
+    "error": {
+      "invalid_department": "Unknown department. Enter a mainland France or Corsica code such as 01, 75 or 2A."
+    }
+  },
+  "issues": {
+    "alert_source_failing": {
+      "title": "Automatic alerts are not working",
+      "description": "Météo-France alerts have not been received for several attempts in a row: {error}.\n\nNo new automatic alert can be raised for now. An alert already active is kept. This message disappears once the connection works again."
+    },
+    "alert_source_key_missing": {
+      "title": "Météo-France API key missing",
+      "description": "Météo-France alerts are enabled but no API key was entered, so no automatic alert can be received.\n\nCreate a free key on {portal_url} and enter it in the Shelter Finder options, or turn the source off."
+    },
+    "alert_source_key_rejected": {
+      "title": "Météo-France API key refused",
+      "description": "Météo-France refused the API key, so no automatic alert can be received. The key may have expired, be incomplete, or lack the subscription to the vigilance API.\n\nGenerate a new key on {portal_url} and enter it in the Shelter Finder options."
+    },
+    "alert_source_key_expiring": {
+      "title": "Météo-France API key expires soon",
+      "description": "The Météo-France API key expires on {date}. After that date, no automatic alert will be received.\n\nGenerate a new key on {portal_url} and enter it in the Shelter Finder options."
     }
   }
 }

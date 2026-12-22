@@ -132,6 +132,7 @@ CONF_PROVIDER_POLL_INTERVAL = "provider_poll_interval"
 CONF_PROVIDER_MIN_SEVERITY = "provider_min_severity"
 CONF_PROVIDER_AUTO_CANCEL = "provider_auto_cancel"
 CONF_METEO_FRANCE_API_KEY = "meteo_france_api_key"
+METEO_FRANCE_PORTAL_URL = "https://portail-api.meteofrance.fr/"
 CONF_DEPARTMENT = "department"  # optional, wins over the zone.home lookup
 
 DEFAULT_PROVIDER_METEO_FRANCE = False

@@ -111,6 +111,7 @@ def _build_alert_provider_manager(
     alert_coordinator: AlertCoordinator,
     trigger_callback,
     cancel_callback=None,
+    entry_id: str = "",
 ) -> AlertProviderManager | None:
     """Build the FR-Alert manager from config; returns None if no provider is enabled."""
     if config.get(CONF_REMOVED_GEORISQUES):
@@ -140,6 +141,7 @@ def _build_alert_provider_manager(
         alert_coordinator=alert_coordinator,
         trigger_callback=trigger_callback,
         cancel_callback=cancel_callback,
+        entry_id=entry_id,
         polling_interval=polling_interval,
         auto_cancel=bool(config.get(CONF_PROVIDER_AUTO_CANCEL, DEFAULT_PROVIDER_AUTO_CANCEL)),
         min_severity=config.get(CONF_PROVIDER_MIN_SEVERITY, DEFAULT_PROVIDER_MIN_SEVERITY),
@@ -276,6 +278,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         alert_coordinator=alert_coordinator,
         trigger_callback=_on_provider_trigger,
         cancel_callback=lambda: _notify_coordinators(hass),
+        entry_id=entry.entry_id,
     )
     hass.data[DOMAIN][entry.entry_id]["alert_provider_manager"] = provider_manager
 

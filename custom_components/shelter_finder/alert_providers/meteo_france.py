@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -55,6 +57,19 @@ COLORS: dict[int, tuple[str, str]] = {
 def normalize_api_key(value: str | None) -> str:
     """Remove the spaces and line breaks picked up when pasting the long key."""
     return "".join((value or "").split())
+
+
+def key_expiry(api_key: str) -> datetime | None:
+    """Read the `exp` date of the key, a JWT. None if it is anything else.
+
+    The key is not checked here: only the API can tell whether it is valid.
+    """
+    try:
+        body = api_key.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        return datetime.fromtimestamp(claims["exp"], timezone.utc)
+    except (LookupError, TypeError, ValueError, OverflowError, OSError):
+        return None
 
 
 def _time(value: Any) -> datetime:
@@ -140,6 +155,7 @@ class MeteoFranceProvider(AlertProvider):
     ) -> None:
         self._session = session
         self._api_key = normalize_api_key(api_key)
+        self.key_expires_at = key_expiry(self._api_key)
         self._resolver = department_resolver
         self._utcnow = utcnow
         self._payload: Any = None

@@ -274,7 +274,7 @@ async def test_missing_zone_home_is_passed_to_the_source():
     """The department option works without zone.home: the source decides."""
     hass = MagicMock()
     hass.states.get = MagicMock(return_value=None)
-    provider = MagicMock(source_name="fake", last_contact=None, department=None)
+    provider = MagicMock(source_name="fake", last_contact=None, department=None, key_expires_at=None)
     provider.async_fetch_alerts = AsyncMock(return_value=[])
     await _manager(provider, _FakeCoordinator(), hass=hass).async_poll_once()
     provider.async_fetch_alerts.assert_awaited_once_with(None, None)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from homeassistant.core import HomeAssistant
@@ -14,10 +14,10 @@ from .alert_coordinator import AlertCoordinator
 from .alert_providers.base import (
     AlertProvider,
     GouvAlert,
-    ProviderError,
     meets_min_severity,
 )
 from .const import SEVERITY_RANK
+from .source_health import SourceHealth
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -42,8 +42,10 @@ class AlertProviderManager:
         min_severity: str,
         zone_entity_id: str = "zone.home",
         cancel_callback: Callable[[], None] | None = None,
+        entry_id: str = "",
     ) -> None:
         self._hass = hass
+        self.health = SourceHealth(hass, entry_id)
         self._providers = providers
         self._coord = alert_coordinator
         self._trigger_callback = trigger_callback
@@ -97,6 +99,7 @@ class AlertProviderManager:
                     "In-flight poll raised during async_stop: %s", err, exc_info=True,
                 )
         self._in_flight = None
+        self.health.clear_issues()
 
     async def _scheduled_tick(self, _now) -> None:
         if self._in_flight is not None and not self._in_flight.done():
@@ -119,12 +122,19 @@ class AlertProviderManager:
         )
         collected: list[GouvAlert] = []
         failed: set[str] = set()
+        now = datetime.now(timezone.utc)
         for provider, res in zip(self._providers, results):
             if isinstance(res, BaseException):
                 failed.add(provider.source_name)
-                self._log_failure(provider, res)
+                self.health.record_failure(provider.source_name, res, provider.department)
             else:
                 collected.extend(res)
+                self.health.record_success(
+                    provider.source_name, provider.last_contact or now, provider.department,
+                )
+            self.health.check_key_expiry(
+                provider.source_name, provider.key_expires_at, now,
+            )
 
         in_force = {
             alert.event_key: alert
@@ -132,12 +142,6 @@ class AlertProviderManager:
             if meets_min_severity(alert.severity, self._min_severity)
         }
         self._apply(in_force, failed)
-
-    @staticmethod
-    def _log_failure(provider: AlertProvider, err: BaseException) -> None:
-        # Unexpected errors: type only, their text could hold a secret.
-        text = str(err) if isinstance(err, ProviderError) else type(err).__name__
-        _LOGGER.warning("Alert source %s failed: %s", provider.source_name, text)
 
     def _apply(self, in_force: dict[str, GouvAlert], failed: set[str]) -> None:
         """Compare the alerts in force with the active one and act on it.

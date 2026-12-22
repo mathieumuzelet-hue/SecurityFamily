@@ -67,6 +67,7 @@ from .const import (
     DEFAULT_TTS_SERVICE,
     DEFAULT_TTS_VOLUME,
     DOMAIN,
+    METEO_FRANCE_PORTAL_URL,
     OSRM_MODES,
     OSRM_TRANSPORT_MODES,
     PROVIDER_POLL_INTERVAL_MAX,
@@ -76,8 +77,6 @@ from .const import (
     TRAVEL_MODES,
 )
 from .department import normalize_department
-
-METEO_FRANCE_PORTAL_URL = "https://portail-api.meteofrance.fr/"
 
 
 class ShelterFinderConfigFlow(ConfigFlow, domain=DOMAIN):

@@ -91,6 +91,8 @@ class AlertProvider(ABC):
     last_contact: datetime | None = None
     # Department being watched, once known.
     department: str | None = None
+    # When the API key expires, if known.
+    key_expires_at: datetime | None = None
 
     @abstractmethod
     async def async_fetch_alerts(

@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import MockConfigEntry, mock_component
 
 from custom_components.shelter_finder.const import (
@@ -18,6 +19,7 @@ from custom_components.shelter_finder.const import (
     OSRM_PUBLIC_URLS,
 )
 from custom_components.shelter_finder.overpass import OverpassError
+from tests.fakes import FakeSession, geo, vigilance
 
 PKG = "custom_components.shelter_finder"
 SHELTERS = [{
@@ -120,3 +122,35 @@ async def test_changed_options_apply_without_a_restart(ha) -> None:
     assert entry.state is ConfigEntryState.LOADED
     assert ha.data[DOMAIN][entry.entry_id]["alert_provider_manager"] is not None
     assert await ha.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.asyncio
+async def test_meteo_france_without_a_key_shows_a_problem(ha) -> None:
+    entry = await setup(ha, {"provider_meteo_france": True})
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert entry.state is ConfigEntryState.LOADED
+    state = ha.states.get("binary_sensor.alert_source_problem")
+    assert state.state == "on"
+    assert state.attributes["last_error"] == "no Meteo-France API key in the options"
+    issues = ir.async_get(ha).issues
+    assert [i.translation_key for i in issues.values()] == ["alert_source_key_missing"]
+
+    # Turning the source off clears the issue; the sensor no longer judges.
+    ha.config_entries.async_update_entry(entry, options={"provider_meteo_france": False})
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert not issues
+    assert ha.states.get("binary_sensor.alert_source_problem").state == "unknown"
+
+
+@pytest.mark.asyncio
+async def test_red_vigilance_reaches_the_entities(ha, freezer) -> None:
+    freezer.move_to("2026-07-14T21:30:00Z")
+    session = FakeSession(geo=geo("paris"), DPVigilance=vigilance("2026-07-14_heat_red"))
+    with patch(f"{PKG}.async_get_clientsession", return_value=session):
+        await setup(ha, {"provider_meteo_france": True, "meteo_france_api_key": "not-a-real-key"})
+        await ha.async_block_till_done(wait_background_tasks=True)
+    assert ha.states.get("binary_sensor.alert").state == "on"
+    problem = ha.states.get("binary_sensor.alert_source_problem")
+    assert problem.state == "off"
+    assert problem.attributes["department"] == "75"
+    assert "not-a-real-key" not in str([s.as_dict() for s in ha.states.async_all()])
