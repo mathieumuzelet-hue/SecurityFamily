@@ -156,8 +156,15 @@ CONF_OSRM_TRANSPORT_MODE = "osrm_transport_mode"
 
 DEFAULT_OSRM_ENABLED = False
 DEFAULT_OSRM_MODE = "public"
-DEFAULT_OSRM_URL = "https://router.project-osrm.org"
 DEFAULT_OSRM_TRANSPORT_MODE = "walking"
+
+# Public servers. router.project-osrm.org only knows cars: it answers "foot"
+# requests with a driving route, so walking needs its own server.
+OSRM_PUBLIC_URLS = {
+    "walking": "https://routing.openstreetmap.de/routed-foot",
+    "driving": "https://router.project-osrm.org",
+}
+DEFAULT_OSRM_URL = OSRM_PUBLIC_URLS[DEFAULT_OSRM_TRANSPORT_MODE]
 
 OSRM_MODES = ["public", "self_hosted"]
 OSRM_TRANSPORT_MODES = ["walking", "driving"]

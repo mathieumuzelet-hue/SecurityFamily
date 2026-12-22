@@ -70,7 +70,7 @@ from .const import (
 )
 from .coordinator import ShelterUpdateCoordinator
 from .overpass import OverpassClient
-from .routing import RoutingService
+from .routing import RoutingService, is_public_osrm_url, resolve_osrm_url
 from .tts_service import TTSService, build_shelters_by_person
 from .webhook import async_handle_webhook
 
@@ -139,11 +139,31 @@ def _build_alert_provider_manager(
     )
 
 
+def _correct_public_osrm_url(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Store the public OSRM server matching the transport mode.
+
+    Up to v0.6.5 the car-only server was saved for walking too.
+    """
+    config = {**entry.data, **entry.options}
+    stored = config.get(CONF_OSRM_URL)
+    if not stored:
+        return
+    url = resolve_osrm_url(
+        stored, config.get(CONF_OSRM_TRANSPORT_MODE, DEFAULT_OSRM_TRANSPORT_MODE),
+    )
+    if url != stored:
+        _LOGGER.info("Public OSRM server changed from %s to %s", stored, url)
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_OSRM_URL: url},
+        )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Shelter Finder from a config entry."""
     hass.data.setdefault(DOMAIN, {})
     await _register_frontend(hass)
 
+    _correct_public_osrm_url(hass, entry)
     config = {**entry.data, **entry.options}
     persons = config.get(CONF_PERSONS, [])
     search_radius = config.get(CONF_SEARCH_RADIUS, DEFAULT_RADIUS)
@@ -161,16 +181,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     session = async_get_clientsession(hass)
 
     osrm_enabled = config.get(CONF_OSRM_ENABLED, DEFAULT_OSRM_ENABLED)
-    osrm_url = config.get(CONF_OSRM_URL, DEFAULT_OSRM_URL)
     osrm_mode = config.get(CONF_OSRM_MODE, DEFAULT_OSRM_MODE)
     osrm_transport = config.get(CONF_OSRM_TRANSPORT_MODE, DEFAULT_OSRM_TRANSPORT_MODE)
+    osrm_url = resolve_osrm_url(config.get(CONF_OSRM_URL) or DEFAULT_OSRM_URL, osrm_transport)
 
     # Safety net: warn if the declared OSRM mode doesn't match the URL shape.
     # The mode is informational (selected in OptionsFlow "Routage") but the
     # actual routing is driven by the URL. A mismatch usually means the user
     # switched mode without updating the URL (or vice versa).
     if osrm_enabled:
-        url_is_public_default = osrm_url.rstrip("/") == DEFAULT_OSRM_URL.rstrip("/")
+        url_is_public_default = is_public_osrm_url(osrm_url)
         if osrm_mode == "self_hosted" and url_is_public_default:
             _LOGGER.warning(
                 "Shelter Finder: OSRM mode is 'self_hosted' but URL is still the "

@@ -31,7 +31,7 @@ def test_v06_defaults_exist() -> None:
     assert const.DEFAULT_PROVIDER_POLL_INTERVAL == 60
     assert const.DEFAULT_PROVIDER_MIN_SEVERITY == "severe"
     assert const.DEFAULT_PROVIDER_AUTO_CANCEL is True
-    assert const.DEFAULT_OSRM_URL == "https://router.project-osrm.org"
+    assert const.DEFAULT_OSRM_URL == "https://routing.openstreetmap.de/routed-foot"
     assert const.DEFAULT_OSRM_MODE == "public"
     assert const.DEFAULT_OSRM_TRANSPORT_MODE == "walking"
     assert const.DEFAULT_TTS_VOLUME == 0.8

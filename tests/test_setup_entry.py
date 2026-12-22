@@ -1,0 +1,97 @@
+"""Set up the integration in a real Home Assistant core, network faked."""
+
+from __future__ import annotations
+
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from homeassistant.config_entries import ConfigEntryState
+from pytest_homeassistant_custom_component.common import MockConfigEntry, mock_component
+
+from custom_components.shelter_finder.const import (
+    CONF_OSRM_ENABLED,
+    CONF_OSRM_MODE,
+    CONF_OSRM_TRANSPORT_MODE,
+    CONF_OSRM_URL,
+    CONF_PERSONS,
+    DOMAIN,
+    OSRM_PUBLIC_URLS,
+)
+from custom_components.shelter_finder.overpass import OverpassError
+
+PKG = "custom_components.shelter_finder"
+SHELTERS = [{
+    "osm_id": "node/1", "name": "Abri", "latitude": 48.85, "longitude": 2.35,
+    "shelter_type": "shelter", "source": "osm", "address": "",
+}]
+
+
+@pytest.fixture
+def overpass():
+    with patch(f"{PKG}.OverpassClient.fetch_shelters", AsyncMock(return_value=SHELTERS)) as mock:
+        yield mock
+
+
+@pytest.fixture
+def ha(hass, enable_custom_integrations, overpass, tmp_path):
+    """A core with zone.home and the web dependencies faked."""
+    hass.config.config_dir = str(tmp_path)
+    for component in ("http", "webhook", "frontend"):
+        mock_component(hass, component)
+    hass.states.async_set("zone.home", "0", {"latitude": 48.8566, "longitude": 2.3522})
+    with (
+        patch(f"{PKG}._register_frontend", AsyncMock()),
+        patch(f"{PKG}.ha_webhook"),
+        patch(f"{PKG}.async_get_clientsession"),
+    ):
+        yield hass
+
+
+async def setup(hass, options=None) -> MockConfigEntry:
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_PERSONS: []}, options=options or {})
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+@pytest.mark.asyncio
+async def test_first_install_with_overpass_down_is_retried(ha, overpass) -> None:
+    overpass.side_effect = OverpassError("down")
+    entry = await setup(ha)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+    overpass.side_effect = None
+    await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("stored", "transport", "expected"), [
+    ("https://router.project-osrm.org", "walking", OSRM_PUBLIC_URLS["walking"]),
+    ("https://router.project-osrm.org/", "walking", OSRM_PUBLIC_URLS["walking"]),
+    ("https://router.project-osrm.org", "driving", OSRM_PUBLIC_URLS["driving"]),
+    (OSRM_PUBLIC_URLS["walking"], "driving", OSRM_PUBLIC_URLS["driving"]),
+    ("http://osrm.local:5000", "walking", "http://osrm.local:5000"),
+    ("http://osrm.local:5000/", "driving", "http://osrm.local:5000/"),
+])
+async def test_stored_public_osrm_url_is_corrected(ha, stored, transport, expected) -> None:
+    entry = await setup(ha, {
+        CONF_OSRM_ENABLED: True,
+        CONF_OSRM_MODE: "public",
+        CONF_OSRM_URL: stored,
+        CONF_OSRM_TRANSPORT_MODE: transport,
+    })
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.options[CONF_OSRM_URL] == expected
+    routing = ha.data[DOMAIN][entry.entry_id]["routing_service"]
+    assert routing.url == expected.rstrip("/")
+
+
+@pytest.mark.asyncio
+async def test_default_routing_is_pedestrian(ha) -> None:
+    entry = await setup(ha, {CONF_OSRM_ENABLED: True})
+    routing = ha.data[DOMAIN][entry.entry_id]["routing_service"]
+    assert routing.url == OSRM_PUBLIC_URLS["walking"]
+    assert routing.transport_mode == "foot"

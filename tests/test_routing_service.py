@@ -13,6 +13,7 @@ from typing import Any
 import aiohttp
 import pytest
 
+from custom_components.shelter_finder.const import USER_AGENT
 from custom_components.shelter_finder.routing import RouteResult, RoutingService
 
 
@@ -65,6 +66,7 @@ class _FakeSession:
         # list of (url_or_predicate, handler_dict, repeat)
         self._routes: list[tuple[Any, dict, bool]] = []
         self.calls: list[str] = []
+        self.headers: list[dict] = []
 
     def add(
         self,
@@ -79,8 +81,9 @@ class _FakeSession:
             (url, {"payload": payload, "status": status, "exception": exception}, repeat),
         )
 
-    def get(self, url: str, *_, **__) -> _FakeGetCtx:
+    def get(self, url: str, *_, headers=None, **__) -> _FakeGetCtx:
         self.calls.append(url)
+        self.headers.append(headers)
         for i, (pattern, handler, repeat) in enumerate(self._routes):
             matches = (
                 pattern == url
@@ -114,7 +117,7 @@ def test_route_result_is_dataclass() -> None:
 def test_routing_service_constructs_with_defaults() -> None:
     svc = RoutingService(session=None, enabled=False)
     assert svc.enabled is False
-    assert svc.url == "https://router.project-osrm.org"
+    assert svc.url == "https://routing.openstreetmap.de/routed-foot"
     assert svc.transport_mode == "foot"
 
 
@@ -170,7 +173,7 @@ def test_cache_evicts_when_over_max() -> None:
 
 
 EXPECTED_URL = (
-    "https://router.project-osrm.org/route/v1/foot/"
+    "https://routing.openstreetmap.de/routed-foot/route/v1/foot/"
     "2.3499,48.853;2.3376,48.8606?overview=false"
 )
 
@@ -188,6 +191,7 @@ async def test_osrm_success_returns_osrm_source() -> None:
     assert result.distance_m == 1234.5
     assert result.eta_seconds == 890.2
     assert session.calls == [EXPECTED_URL]
+    assert session.headers == [{"User-Agent": USER_AGENT}]
 
 
 @pytest.mark.asyncio
@@ -248,7 +252,7 @@ async def test_batch_prefilters_to_top_n_then_queries_osrm() -> None:
 
     session = _FakeSession()
     session.add(
-        re.compile(r"https://router\.project-osrm\.org/.*"),
+        re.compile(r"https://routing\.openstreetmap\.de/routed-foot/.*"),
         payload={"code": "Ok", "routes": [{"distance": 111.0, "duration": 80.0}]},
         repeat=True,
     )

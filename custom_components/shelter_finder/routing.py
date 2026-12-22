@@ -9,10 +9,11 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import aiohttp
 
-from .const import TRAVEL_SPEEDS
+from .const import DEFAULT_OSRM_URL, OSRM_PUBLIC_URLS, TRAVEL_SPEEDS, USER_AGENT
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,6 +35,30 @@ def calculate_eta_minutes(distance_m: float, travel_mode: str) -> float:
     return round(distance_m / speed_ms / 60, 1)
 
 
+def _server_key(url: str) -> tuple[str | None, str]:
+    """Identify a server regardless of scheme, case and trailing slash."""
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError:  # malformed address typed by the user
+        return None, url
+    return parts.hostname, parts.path.rstrip("/")
+
+
+def is_public_osrm_url(url: str) -> bool:
+    """Return True if `url` is one of the public servers we pick ourselves."""
+    return _server_key(url) in {_server_key(u) for u in OSRM_PUBLIC_URLS.values()}
+
+
+def resolve_osrm_url(url: str, transport_mode: str) -> str:
+    """Return the public server matching the transport mode.
+
+    Any other address (self-hosted server) is returned unchanged.
+    """
+    if not is_public_osrm_url(url):
+        return url
+    return OSRM_PUBLIC_URLS.get(transport_mode, DEFAULT_OSRM_URL)
+
+
 @dataclass
 class RouteResult:
     distance_m: float
@@ -48,7 +73,7 @@ class RoutingService:
         self,
         session: Any,
         enabled: bool = False,
-        url: str = "https://router.project-osrm.org",
+        url: str = DEFAULT_OSRM_URL,
         transport_mode: str = "foot",
         timeout_s: float = 5.0,
         cache_ttl_s: float = 300.0,
@@ -87,7 +112,9 @@ class RoutingService:
         )
         try:
             timeout = aiohttp.ClientTimeout(total=self.timeout_s)
-            async with self.session.get(url, timeout=timeout) as resp:
+            async with self.session.get(
+                url, timeout=timeout, headers={"User-Agent": USER_AGENT},
+            ) as resp:
                 resp.raise_for_status()
                 data = await resp.json()
             routes = data.get("routes") or []
