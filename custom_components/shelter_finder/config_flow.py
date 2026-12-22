@@ -387,8 +387,19 @@ class ShelterFinderOptionsFlow(OptionsFlow):
     async def async_step_search(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
+        errors: dict[str, str] = {}
         cur = self._current()
-        if user_input is not None:
+        # An unknown one would be refused by the form.
+        saved = cur.get(CONF_ENABLED_THREATS) or []
+        threats = [t for t in THREAT_TYPES if t in saved] or THREAT_TYPES
+        radius: float | None = None
+        if user_input is not None and not user_input[CONF_ENABLED_THREATS]:
+            errors[CONF_ENABLED_THREATS] = "threats_required"
+            # What was typed stays in the form.
+            threats = []
+            radius = user_input[CONF_SEARCH_RADIUS]
+            cur = {**cur, **user_input, CONF_SEARCH_RADIUS: cur.get(CONF_SEARCH_RADIUS, DEFAULT_RADIUS)}
+        elif user_input is not None:
             values = {
                 **user_input,
                 CONF_SEARCH_RADIUS: RADIUS.stored(user_input[CONF_SEARCH_RADIUS], cur),
@@ -403,7 +414,10 @@ class ShelterFinderOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="search",
             data_schema=vol.Schema({
-                **RADIUS.field(cur),
+                vol.Required(CONF_ENABLED_THREATS, default=threats): _choice(
+                    THREAT_TYPES, "threat_type", multiple=True,
+                ),
+                **RADIUS.field(cur, radius),
                 vol.Required(
                     CONF_ADAPTIVE_RADIUS, default=cur.get(CONF_ADAPTIVE_RADIUS, True),
                 ): BooleanSelector(),
@@ -412,9 +426,12 @@ class ShelterFinderOptionsFlow(OptionsFlow):
                 ): BooleanSelector(),
                 vol.Required(
                     CONF_OSRM_TRANSPORT_MODE,
-                    default=cur.get(CONF_OSRM_TRANSPORT_MODE, DEFAULT_OSRM_TRANSPORT_MODE),
+                    # Until this page is saved, the choice of the first setup counts.
+                    default=cur.get(CONF_OSRM_TRANSPORT_MODE)
+                    or cur.get(CONF_DEFAULT_TRAVEL_MODE, DEFAULT_TRAVEL_MODE),
                 ): _choice(OSRM_TRANSPORT_MODES, "travel_mode"),
             }),
+            errors=errors,
         )
 
     # --------------------------------------------------------------- advanced

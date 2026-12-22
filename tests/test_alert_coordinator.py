@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import MagicMock
 
 import pytest
 
+from custom_components.shelter_finder import alert_coordinator as alert_module
 from custom_components.shelter_finder.alert_coordinator import AlertCoordinator
+from custom_components.shelter_finder.const import THREAT_TYPES
 from custom_components.shelter_finder.routing import RouteResult
 
 
@@ -313,7 +316,7 @@ async def test_get_best_shelter_filters_distant_shelters() -> None:
     # Person in central Paris (Hotel de Ville area).
     person_lat, person_lon = 48.8566, 2.3522
 
-    # Close shelter ~500 m east: civic/mairie. For attack, civic=7 -> type*10=70.
+    # Close shelter ~500 m east: civic/mairie. Rated 7 for an attack.
     close_mairie = {
         "id": "close-mairie",
         "latitude": 48.8566,
@@ -321,8 +324,6 @@ async def test_get_best_shelter_filters_distant_shelters() -> None:
         "shelter_type": "civic",
     }
     # Far shelter ~22 km NW (Argenteuil/Cergy direction): subway.
-    # For attack, subway=9 -> type*10=90; distance bonus is 0 past 15 km.
-    # Without the cutoff this would win the ranking.
     far_metro = {
         "id": "far-metro",
         "latitude": 49.0470,  # ~22 km NW of Paris center
@@ -347,7 +348,7 @@ async def test_get_best_shelter_filters_distant_shelters() -> None:
 
 @pytest.mark.asyncio
 async def test_get_best_shelter_widens_when_too_few_in_initial_cutoff() -> None:
-    """If <3 shelters within 1.5x radius, widen to 3x rather than returning None."""
+    """If <3 shelters within 1.5x radius, widen to 3x."""
     person_lat, person_lon = 48.8566, 2.3522
     # search_radius = 2000 m -> initial cutoff = 3000 m, widen = 6000 m.
     # One close shelter within 3 km, five more in the 3-6 km ring.
@@ -373,13 +374,13 @@ async def test_get_best_shelter_widens_when_too_few_in_initial_cutoff() -> None:
         hass=_FakeHass(_FakeState(person_lat, person_lon)),
         shelter_coordinator=_FakeShelterCoord(shelters, search_radius=2000),
         persons=["person.a"],
-        travel_mode="walking",
+        travel_mode="driving",
     )
     ac.trigger("attack")
     best = await ac.get_best_shelter("person.a")
     assert best is not None
-    # After widening, all 6 candidates are in play; bunker (type=10) beats
-    # plain shelter (type=3). We should get one of the "mid-*" shelters.
+    # After widening, all 6 candidates are in play; by car, a bunker (10)
+    # beats a plain shelter (3). We should get one of the "mid-*" shelters.
     assert best["id"].startswith("mid-"), (
         f"expected widened pool to be used, got {best['id']}"
     )
@@ -409,3 +410,201 @@ async def test_get_best_shelter_returns_none_when_no_shelters_within_3x() -> Non
     ac.trigger("attack")
     best = await ac.get_best_shelter("person.a")
     assert best is None
+
+
+# ---------------------------------------------------------------------------
+# v0.7.0 — the most versatile place, or the best one for the threat
+# ---------------------------------------------------------------------------
+
+def _place(shelter_type: str, metres: float = 300, **extra) -> dict:
+    """A place this far north of the person, named after its type."""
+    return {
+        "id": shelter_type, "name": shelter_type, "shelter_type": shelter_type,
+        "latitude": 48.85 + metres / 111_195, "longitude": 2.35, **extra,
+    }
+
+
+def _coordinator(shelters: list[dict], **kwargs) -> AlertCoordinator:
+    return AlertCoordinator(
+        hass=_FakeHass(_FakeState(48.85, 2.35)),
+        shelter_coordinator=_FakeShelterCoord(shelters),
+        persons=["person.a"], **kwargs,
+    )
+
+
+async def _recommended(ac: AlertCoordinator, **kwargs) -> str | None:
+    best = await ac.get_recommended_shelter("person.a", **kwargs)
+    return best and best["name"]
+
+
+async def test_attack_prefers_a_close_town_hall_to_a_far_police_station() -> None:
+    ac = _coordinator([_place("police", 2500), _place("civic", 100)])
+    ac.trigger("attack")
+    assert await _recommended(ac) == "civic"
+
+
+async def test_flood_never_recommends_an_underground_place() -> None:
+    underground = [_place(t) for t in ("subway", "bunker", "underground_parking")]
+    ac = _coordinator(underground)
+    ac.trigger("flood")
+    assert await _recommended(ac) is None
+    assert await _recommended(ac, use_routing=False) is None
+    assert await ac.get_best_shelter("person.a") is None
+    # A usable place counts, even further than the first limit.
+    ac = _coordinator([*underground, _place("school", 4000)])
+    ac.trigger("flood")
+    assert await _recommended(ac) == "school"
+
+
+async def test_a_manual_place_has_no_privilege_during_an_alert() -> None:
+    cellar = _place("bunker", source="manual")
+    ac = _coordinator([cellar])
+    ac.trigger("flood")
+    assert await _recommended(ac) is None
+    ac.trigger("storm")
+    assert await _recommended(ac) == "bunker"
+
+
+async def test_there_is_no_minimum_without_an_alert() -> None:
+    ac = _coordinator([_place("bunker")], enabled_threats=["flood"])
+    assert await _recommended(ac) == "bunker"
+    assert await ac.get_best_shelter("person.a") is None
+
+
+async def test_no_alert_prefers_the_most_versatile_place() -> None:
+    ac = _coordinator([_place("school", 100), _place("open_space", 50), _place("bunker")])
+    assert await _recommended(ac) == "bunker"
+
+
+async def test_only_the_enabled_threats_count_without_an_alert() -> None:
+    shelters = [_place("bunker"), _place("civic"), _place("open_space")]
+    ac = _coordinator(shelters, enabled_threats=["earthquake"])
+    assert await _recommended(ac) == "open_space"
+    ac.trigger("attack")  # not enabled, but it is happening
+    assert ac.rated_threats == ["attack"]
+    assert await _recommended(ac) == "bunker"
+    ac.cancel()
+    assert ac.rated_threats == ["earthquake"]
+    assert await _recommended(ac) == "open_space"
+
+
+@pytest.mark.parametrize("enabled", [None, [], ["zombies"]])
+def test_without_enabled_threats_all_of_them_count(enabled) -> None:
+    ac = _coordinator([], enabled_threats=enabled)
+    assert ac.rated_threats == THREAT_TYPES
+    ac.rated_threats.clear()  # a copy
+    assert ac.rated_threats == THREAT_TYPES
+
+
+def test_unknown_enabled_threats_are_ignored() -> None:
+    assert _coordinator([], enabled_threats=["zombies", "flood"]).rated_threats == ["flood"]
+
+
+async def test_in_the_countryside_the_best_known_place_without_an_alert() -> None:
+    ac = _coordinator([
+        {"name": "nowhere", "shelter_type": "bunker"}, _place("civic", 14_000), _place("school", 9_000),
+    ])
+    assert await _recommended(ac) == "school"  # 107 min, against 167
+    ac.trigger("storm")
+    assert await _recommended(ac) is None
+
+
+async def test_no_place_beyond_the_widest_search() -> None:
+    ac = _coordinator([_place("bunker", 16_000)])
+    assert await _recommended(ac) is None
+    ac.shelter_coordinator.adaptive_radius_max = 17_000
+    assert await _recommended(ac) == "bunker"
+    ac.shelter_coordinator.adaptive_radius_max = 15_000
+    ac.shelter_coordinator.search_radius = 6_000  # within the usual limit
+    assert await _recommended(ac) == "bunker"
+
+
+async def test_the_limit_is_kept_when_something_is_within_it() -> None:
+    ac = _coordinator(
+        [_place("open_space", 5000), _place("bunker", 7000)], travel_mode="driving",
+    )
+    assert await _recommended(ac) == "open_space"
+
+
+@pytest.mark.parametrize("active", [False, True])
+async def test_only_an_alert_is_urgent(active, monkeypatch) -> None:
+    seen = []
+
+    class _Slow:
+        async def async_get_routes_batch(self, lat, lon, candidates, urgent=False):
+            seen.append(urgent)
+            await asyncio.sleep(0.05)
+            return {c["id"]: RouteResult(777, 600, "osrm") for c in candidates}
+
+    monkeypatch.setattr(alert_module, "ROUTING_TIMEOUT_S", 0.01)
+    ac = _coordinator([_place("bunker")], routing_service=_Slow())
+    if active:
+        ac.trigger("storm")
+    best = await ac.get_recommended_shelter("person.a")
+    assert seen == [active]
+    assert best["route_source"] == ("haversine" if active else "osrm")
+
+
+async def test_a_straight_line_from_the_service_gives_the_driving_time() -> None:
+    class _Lines:
+        async def async_get_routes_batch(self, lat, lon, candidates, urgent=False):
+            return {c["id"]: RouteResult(2490, 2490 / 1.4, "haversine") for c in candidates}
+
+    ac = _coordinator([_place("bunker", 2490)], travel_mode="driving", routing_service=_Lines())
+    best = await ac.get_recommended_shelter("person.a")
+    assert (best["eta_minutes"], best["route_source"]) == (5.0, "haversine")
+
+
+async def test_a_routing_error_leaves_straight_lines_and_no_position_in_the_log(caplog) -> None:
+    class _Broken:
+        async def async_get_routes_batch(self, *args, **kwargs):
+            raise RuntimeError("48.85,2.35")
+
+    ac = _coordinator([_place("bunker")], routing_service=_Broken())
+    best = await ac.get_recommended_shelter("person.a")
+    assert (best["name"], best["route_source"]) == ("bunker", "haversine")
+    assert "RuntimeError" in caplog.text and "48.85" not in caplog.text
+
+
+def test_the_place_found_belongs_to_one_alert() -> None:
+    ac = _coordinator([])
+    found = (_place("bunker"), (48.85, 2.35), [])
+
+    def stored(person: str = "person.a") -> dict | None:
+        result = ac.found_place(person)
+        return result and result.place
+
+    ac.store_place(None, "person.a", *found)  # no alert
+    assert stored() is None
+    ac.trigger("storm")
+    first = ac.alert_id
+    ac.store_place(first, "person.a", *found)
+    assert stored() == found[0]
+    assert stored("person.b") is None
+    ac.trigger("storm")
+    assert stored() is None
+    ac.store_place(first, "person.a", *found)  # too late
+    assert stored() is None
+    ac.store_place(ac.alert_id, "person.a", *found)
+    ac.store_place(ac.alert_id, "person.a", None, *found[1:])
+    assert stored() is None
+    ac.store_place(ac.alert_id, "person.a", *found)
+    ac.cancel()
+    assert stored() is None
+
+
+def test_nothing_is_stored_once_safe() -> None:
+    ac = _coordinator([])
+    ac.trigger("storm")
+    ac.confirm_safe("person.a")
+    ac.store_place(ac.alert_id, "person.a", _place("bunker"), (48.85, 2.35), [])
+    assert ac.found_place("person.a") is None
+
+
+async def test_a_park_is_no_refuge_from_a_flood() -> None:
+    ac = _coordinator([_place("open_space", 100)])
+    ac.trigger("flood")
+    assert await _recommended(ac) is None
+    ac = _coordinator([_place("open_space", 100), _place("civic", 2600)])
+    ac.trigger("flood")
+    assert await _recommended(ac) == "civic"

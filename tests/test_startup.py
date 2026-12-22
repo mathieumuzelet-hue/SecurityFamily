@@ -69,7 +69,7 @@ async def advance(hass, freezer, minutes: float) -> None:
 def save_list(hass, age_hours: float, shelters=SHELTERS) -> Path:
     path = Path(hass.config.path(".storage", "shelter_finder_cache.json"))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(shelters), encoding="utf-8")
+    path.write_text(json.dumps({"version": 2, "shelters": shelters}), encoding="utf-8")
     then = dt_util.utcnow().timestamp() - age_hours * 3600
     os.utime(path, (then, then))
     return path
@@ -114,7 +114,7 @@ async def test_everything_works_while_overpass_is_slow(ha, phones, overpass, not
     await trigger(ha)
     assert alert(ha).state == "on"
     assert {name for name, _ in phones.received} == {"alice", "bob"}
-    assert "Aucun abri connu" in phones.of("alice")[0]["message"]
+    assert "Aucun abri adapté connu" in phones.of("alice")[0]["message"]
 
     gate.set()
     await settle(ha)
@@ -123,7 +123,7 @@ async def test_everything_works_while_overpass_is_slow(ha, phones, overpass, not
     assert "1 shelter(s) found" in notices[-1]
     # The next reminders use the list.
     await ha.data[DOMAIN][entry_id(ha)]["dispatcher"]._announce([ALICE])
-    assert "Abri: Abri (shelter)" in phones.of("alice")[-1]["message"]
+    assert "Abri: Abri\n" in phones.of("alice")[-1]["message"]
 
 
 def entry_id(hass) -> str:
@@ -189,6 +189,22 @@ async def test_an_old_list_is_used_at_once_and_kept_on_failure(
     overpass.side_effect = None
     await advance(ha, freezer, 61)
     assert overpass.await_count > count
+    assert status(ha) == ("up_to_date", 1)
+
+
+async def test_a_list_of_an_older_version_is_downloaded_again_at_once(
+    ha, phones, overpass,
+) -> None:
+    path = save_list(ha, age_hours=1)
+    school = {**SHELTERS[0], "osm_id": "node/2", "shelter_type": "school"}
+    path.write_text(json.dumps([*SHELTERS, school]), encoding="utf-8")
+    gate = hang(overpass)
+    await start(ha)
+    # Without the "shelter" entry, which cannot be checked.
+    assert status(ha) == ("outdated", 1)
+    gate.set()
+    await settle(ha)
+    overpass.assert_awaited()
     assert status(ha) == ("up_to_date", 1)
 
 
@@ -308,10 +324,12 @@ async def test_someone_located_later_is_searched_once(ha, phones, overpass) -> N
     await start(ha)
     await settle(ha)  # Bob has no position
     overpass.reset_mock()
+    # The one in Paris is too far to be proposed.
+    overpass.return_value = [{**SHELTERS[0], "osm_id": "node/2", "name": "Loin", **FAR}]
     ha.states.async_set(BOB, "not_home", FAR)
     await settle(ha)
     assert (43.6, 1.44) in {call.args[:2] for call in overpass.await_args_list}
-    assert ha.states.get("sensor.bob_shelter_nearest").state == "Abri"
+    assert ha.states.get("sensor.bob_shelter_nearest").state == "Loin"
     overpass.reset_mock()
     ha.states.async_set(BOB, "unknown")
     ha.states.async_set(BOB, "not_home", {"latitude": 43.7, "longitude": 1.44})

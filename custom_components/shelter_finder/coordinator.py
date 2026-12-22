@@ -15,7 +15,9 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .cache import ShelterCache
+from .const import ADAPTIVE_RADIUS_MIN_RESULTS, MAX_OPEN_SPACES
 from .overpass import OverpassClient, describe_error
+from .routing import haversine_distance
 from .shelter_logic import compute_adaptive_radii, merge_shelters_and_pois
 
 _LOGGER = logging.getLogger(__name__)
@@ -177,22 +179,34 @@ class ShelterUpdateCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
     async def _fetch_around(
         self, lat: float, lon: float,
     ) -> list[dict[str, Any]]:
-        """Run an Overpass query at (lat, lon) with adaptive widening."""
-        shelters = list(
-            await self.overpass_client.fetch_shelters(lat, lon, self.search_radius)
-        )
+        """Run an Overpass query at (lat, lon) with adaptive widening.
 
+        A park or a pitch is no roof: they do not count as results, and only
+        the nearest ones are kept.
+        """
+        found: dict[Any, dict[str, Any]] = {}
+
+        async def _search(radius: int) -> int:
+            """Add what is within the radius, return the number of roofs."""
+            for shelter in await self.overpass_client.fetch_shelters(lat, lon, radius):
+                found.setdefault(self._dedup_key(shelter), shelter)
+            return sum(s.get("shelter_type") != "open_space" for s in found.values())
+
+        count = await _search(self.search_radius)
         if self.adaptive_radius:
             radii = compute_adaptive_radii(
-                self.search_radius, self.adaptive_radius_max, len(shelters),
+                self.search_radius, self.adaptive_radius_max, count,
             )
             for radius in radii:
-                extra = await self.overpass_client.fetch_shelters(lat, lon, radius)
-                shelters.extend(extra)
-                if len(shelters) >= 3:
+                if await _search(radius) >= ADAPTIVE_RADIUS_MIN_RESULTS:
                     break
 
-        return shelters
+        open_spaces = sorted(
+            (s for s in found.values() if s.get("shelter_type") == "open_space"),
+            key=lambda s: haversine_distance(lat, lon, s["latitude"], s["longitude"]),
+        )
+        roofs = [s for s in found.values() if s.get("shelter_type") != "open_space"]
+        return roofs + open_spaces[:MAX_OPEN_SPACES]
 
     @staticmethod
     def _dedup_key(shelter: dict[str, Any]) -> Any:

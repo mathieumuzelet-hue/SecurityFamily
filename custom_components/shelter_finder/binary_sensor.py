@@ -11,8 +11,9 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .alert_coordinator import AlertCoordinator
-from .const import DOMAIN
+from .const import DOMAIN, GOOD_RATING
 from .coordinator import ShelterUpdateCoordinator
+from .shelter_logic import rate_type
 from .source_health import SourceHealth, SourceStatus
 
 
@@ -33,6 +34,8 @@ class ShelterAlertBinarySensor(CoordinatorEntity, BinarySensorEntity):
     _attr_name = "Alert"
     _attr_device_class = BinarySensorDeviceClass.SAFETY
     _attr_icon = "mdi:alarm-light"
+    # Too long for the history, and of no use there.
+    _unrecorded_attributes = frozenset({"shelters"})
 
     def __init__(self, coordinator: ShelterUpdateCoordinator, alert_coordinator: AlertCoordinator) -> None:
         super().__init__(coordinator)
@@ -50,9 +53,14 @@ class ShelterAlertBinarySensor(CoordinatorEntity, BinarySensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         ac = self._alert_coordinator
         shelters = self.coordinator.data or []
+        rated_for, enabled = ac.rated_threats, ac.enabled_threats
         shelter_list = [
             {"name": s.get("name", ""), "lat": s.get("latitude"), "lon": s.get("longitude"),
-             "type": s.get("shelter_type", ""), "source": s.get("source", "osm")}
+             "type": s.get("shelter_type", ""), "source": s.get("source", "osm"),
+             "rating": round(rate_type(s.get("shelter_type", ""), rated_for), 1),
+             "good_for": [
+                 t for t in enabled if rate_type(s.get("shelter_type", ""), [t]) >= GOOD_RATING
+             ]}
             for s in shelters if s.get("latitude") and s.get("longitude")
         ]
         return {
@@ -62,6 +70,7 @@ class ShelterAlertBinarySensor(CoordinatorEntity, BinarySensorEntity):
             "persons_total": list(ac.persons),
             "persons_safe": ac.persons_safe,
             "drill": bool(ac.is_drill),
+            "rated_for": rated_for,
             "shelters": shelter_list,
             # None, not 0, while nothing is known.
             "shelter_count": (

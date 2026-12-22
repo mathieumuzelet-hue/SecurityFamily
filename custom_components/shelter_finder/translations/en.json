@@ -93,12 +93,14 @@
         "title": "Shelter search",
         "description": "Where to look for shelters, and how you get there.",
         "data": {
+          "enabled_threats": "Dangers to consider",
           "search_radius": "Search distance",
           "adaptive_radius": "Search further if needed",
           "osrm_enabled": "Work out the real route",
           "osrm_transport_mode": "I go to the shelter"
         },
         "data_description": {
+          "enabled_threats": "Without an alert, the map shows the places that are most useful against these dangers.",
           "search_radius": "Around each person. A change counts from the next update of the shelter list, usually within a day.",
           "adaptive_radius": "When fewer than 3 shelters are found, the search widens, up to 15 km.",
           "osrm_enabled": "Follows streets and paths. Positions are then sent to a route server. Otherwise, the distance is a straight line.",
@@ -136,7 +138,8 @@
       "invalid_department": "Unknown department. Enter a mainland France or Corsica code such as 01, 75 or 2A.",
       "invalid_url": "Invalid address. It must start with http or https.",
       "osrm_url_required": "Enter the address of your own server, starting with http or https, or choose the public server.",
-      "osrm_url_unused": "To use this address, choose \"Mine\" just above. Otherwise, empty this field."
+      "osrm_url_unused": "To use this address, choose \"Mine\" just above. Otherwise, empty this field.",
+      "threats_required": "Choose at least one danger."
     }
   },
   "selector": {

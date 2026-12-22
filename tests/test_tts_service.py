@@ -482,7 +482,7 @@ async def test_announces_even_without_a_known_shelter(monkeypatch, is_drill, pre
         if c.args[0] == "tts"
     ]
     assert messages == [
-        f"{prefix}Alerte inondation. Aucun abri connu. Suivez les consignes des autorites."
+        f"{prefix}Alerte inondation. Aucun abri adapte connu. Suivez les consignes des autorites."
     ]
 
 

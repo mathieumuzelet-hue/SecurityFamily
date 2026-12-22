@@ -67,7 +67,7 @@ async def test_end_to_end_osrm_ranks_shelter_by_real_route() -> None:
     ]
     routes = {
         (48.853, 2.3499, 48.858, 2.34): _FakeRoute(distance_m=1200.0, eta_seconds=900.0),
-        (48.853, 2.3499, 48.8535, 2.35): _FakeRoute(distance_m=50.0, eta_seconds=40.0),
+        (48.853, 2.3499, 48.8535, 2.35): _FakeRoute(distance_m=1250.0, eta_seconds=1500.0),
     }
     routing = _StubRoutingService(routes)
     ac = AlertCoordinator(
@@ -77,9 +77,12 @@ async def test_end_to_end_osrm_ranks_shelter_by_real_route() -> None:
         routing_service=routing,
     )
     ac.trigger("attack")
+    # The town hall is close, but only in a straight line.
+    best = await ac.get_best_shelter("person.alice", use_routing=False)
+    assert (best["name"], best["route_source"]) == ("Mairie", "haversine")
     best = await ac.get_best_shelter("person.alice")
 
-    assert best is not None
+    assert best["name"] == "Metro"
     assert best["route_source"] == "osrm"
     assert best["distance_m"] == 1200
     assert best["eta_minutes"] == 15.0

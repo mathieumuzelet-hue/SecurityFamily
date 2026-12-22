@@ -5,7 +5,7 @@ from __future__ import annotations
 DOMAIN = "shelter_finder"
 
 # Must match manifest.json (checked by the tests).
-VERSION = "0.6.9"
+VERSION = "0.7.0"
 # Sent to every external service. No personal data in here.
 USER_AGENT = f"ShelterFinder-HomeAssistant/{VERSION}"
 
@@ -36,6 +36,10 @@ DEFAULT_RE_NOTIFICATION_INTERVAL = 5  # minutes
 DEFAULT_MAX_RE_NOTIFICATIONS = 3
 DEFAULT_ADAPTIVE_RADIUS_MAX = 15000  # meters
 ADAPTIVE_RADIUS_MIN_RESULTS = 3
+# Parks and pitches are everywhere in town: only the nearest of each person.
+MAX_OPEN_SPACES = 20
+# A smaller one is too close to buildings to protect from their fall.
+MIN_OPEN_SPACE_M = 50
 
 # Per-person distance cutoff applied before ranking shelters, to prevent
 # recommending a far-away shelter (pulled into the global pool by another
@@ -71,49 +75,65 @@ SHELTER_TYPES = [
     "government",
     "police",
     "open_space",
+    "underground_parking",
 ]
+
+# Shown to the user; also names the places that have none in OpenStreetMap.
+SHELTER_LABELS_FR: dict[str, str] = {
+    "subway": "Station de métro",
+    "bunker": "Bunker",
+    "civic": "Mairie ou bâtiment public",
+    "school": "École",
+    "worship": "Lieu de culte",
+    "shelter": "Abri",
+    "sports": "Gymnase",
+    "hospital": "Hôpital",
+    "government": "Bâtiment officiel",
+    "police": "Commissariat",
+    "open_space": "Espace dégagé",
+    "underground_parking": "Parking souterrain",
+}
 
 # Threat → shelter scoring matrix
 THREAT_SHELTER_SCORES: dict[str, dict[str, int]] = {
-    "storm": {"subway": 10, "bunker": 9, "civic": 8, "school": 7, "worship": 6, "shelter": 5, "sports": 4, "hospital": 3, "government": 3, "police": 5, "open_space": 1},
-    "earthquake": {"open_space": 10, "sports": 7, "shelter": 5, "school": 4, "subway": 2, "bunker": 2, "civic": 3, "worship": 3, "hospital": 4, "government": 3, "police": 3},
-    "attack": {"bunker": 10, "subway": 9, "police": 9, "civic": 7, "worship": 6, "school": 5, "hospital": 4, "government": 6, "shelter": 3, "sports": 2, "open_space": 1},
-    "armed_conflict": {"bunker": 10, "subway": 10, "police": 6, "civic": 6, "school": 5, "hospital": 4, "government": 5, "worship": 4, "shelter": 3, "sports": 2, "open_space": 1},
-    "flood": {"civic": 8, "school": 7, "worship": 6, "sports": 5, "hospital": 7, "government": 7, "police": 5, "shelter": 4, "open_space": 3, "subway": 1, "bunker": 1},
-    "nuclear_chemical": {"bunker": 10, "subway": 8, "civic": 4, "government": 4, "police": 3, "hospital": 3, "school": 3, "worship": 2, "shelter": 1, "sports": 1, "open_space": 0},
+    "storm": {"subway": 10, "bunker": 9, "civic": 8, "school": 7, "worship": 6, "shelter": 5, "sports": 4, "hospital": 3, "government": 3, "police": 5, "open_space": 1, "underground_parking": 6},
+    "earthquake": {"open_space": 10, "sports": 7, "shelter": 5, "school": 4, "subway": 2, "bunker": 2, "civic": 3, "worship": 3, "hospital": 4, "government": 3, "police": 3, "underground_parking": 1},
+    "attack": {"bunker": 10, "subway": 9, "police": 9, "civic": 7, "worship": 6, "school": 5, "hospital": 4, "government": 6, "shelter": 3, "sports": 2, "open_space": 1, "underground_parking": 7},
+    "armed_conflict": {"bunker": 10, "subway": 10, "police": 6, "civic": 6, "school": 5, "hospital": 4, "government": 5, "worship": 4, "shelter": 3, "sports": 2, "open_space": 1, "underground_parking": 9},
+    "flood": {"civic": 8, "school": 7, "worship": 6, "sports": 5, "hospital": 7, "government": 7, "police": 5, "shelter": 4, "open_space": 1, "subway": 1, "bunker": 1, "underground_parking": 0},
+    "nuclear_chemical": {"bunker": 10, "subway": 8, "civic": 4, "government": 4, "police": 3, "hospital": 3, "school": 3, "worship": 2, "shelter": 1, "sports": 1, "open_space": 0, "underground_parking": 8},
 }
 
-# Default OSM tags for Overpass queries
+# A place rated less for the threat is never recommended during an alert.
+MIN_SUITABLE_RATING = 3
+# From this rating on, a place is said to be good for a threat.
+GOOD_RATING = 5
+# Travel time that costs one point of rating.
+MINUTES_PER_POINT = 5
+# Someone who moves this far may need another place (m).
+MOVED_M = 100
+
+# Default OSM tags for Overpass queries. "&" joins conditions that must all hold.
+# What is really usable is decided afterwards, by overpass.classify.
 DEFAULT_OSM_TAGS = [
-    "amenity=shelter",
     "building=bunker",
-    "amenity=place_of_worship",
+    "military=bunker",
     "railway=station",
-    "station=subway",
+    "amenity=parking&parking=underground",
+    "amenity=hospital",
+    "building=hospital",
+    "amenity=school",
+    "building=school",
+    "amenity=police",
+    "amenity=townhall",
     "building=civic",
     "building=government",
-    "building=school",
-    "amenity=school",
-    "building=hospital",
     "leisure=sports_centre",
-    "amenity=police",
+    "amenity=place_of_worship",
+    "amenity=shelter",
+    "leisure=park",
+    "leisure=pitch",
 ]
-
-# OSM tag → shelter type mapping
-OSM_TAG_TO_SHELTER_TYPE: dict[str, str] = {
-    "amenity=shelter": "shelter",
-    "building=bunker": "bunker",
-    "amenity=place_of_worship": "worship",
-    "railway=station": "subway",
-    "station=subway": "subway",
-    "building=civic": "civic",
-    "building=government": "government",
-    "building=school": "school",
-    "amenity=school": "school",
-    "building=hospital": "hospital",
-    "leisure=sports_centre": "sports",
-    "amenity=police": "police",
-}
 
 # Travel modes
 TRAVEL_MODES = ["walking", "driving"]

@@ -253,3 +253,62 @@ async def test_no_location_available_is_reported_and_retried(mock_cache, mock_ov
     assert coord.list_status == ListStatus.MISSING
     assert coord.update_interval == RETRY_DELAYS[0]
     mock_overpass_client.fetch_shelters.assert_not_called()
+
+
+# --- v0.7.0: open spaces ----------------------------------------------------
+
+
+def _place(ident: str, shelter_type: str, lat: float, lon: float = 2.35) -> dict:
+    return {"osm_id": ident, "latitude": lat, "longitude": lon,
+            "shelter_type": shelter_type, "source": "osm"}
+
+
+@pytest.mark.asyncio
+async def test_only_the_nearest_open_spaces_are_kept_for_each_person(
+    mock_cache, mock_overpass_client,
+):
+    hass = _make_hass({
+        "person.alice": _state(48.85, 2.35),
+        "person.bob": _state(43.60, 1.44),
+    })
+
+    def _around(lat, lon):
+        schools = [_place(f"s{lat}-{i}", "school", lat + i * 0.001, lon) for i in range(3)]
+        # Farthest first: the order of the answer must not matter.
+        parks = [_place(f"p{lat}-{i}", "open_space", lat + i * 0.001, lon)
+                 for i in reversed(range(25))]
+        return parks + schools
+
+    mock_overpass_client.fetch_shelters = AsyncMock(
+        side_effect=lambda lat, lon, radius: _around(lat, lon))
+    coord = _make_coordinator(
+        hass, mock_cache, mock_overpass_client,
+        persons=["person.alice", "person.bob"],
+    )
+
+    await coord._async_update_data()
+
+    saved = [s["osm_id"] for s in mock_cache.save.call_args.args[0]]
+    for lat in (48.85, 43.6):
+        parks = {i for i in saved if i.startswith(f"p{lat}-")}
+        assert parks == {f"p{lat}-{i}" for i in range(20)}
+    assert len(saved) == 46
+
+
+@pytest.mark.asyncio
+async def test_open_spaces_do_not_stop_the_widening(coordinator, mock_overpass_client, mock_cache):
+    parks = [_place(f"p{i}", "open_space", 48.85 + i * 0.001) for i in range(5)]
+    mock_overpass_client.fetch_shelters = AsyncMock(return_value=parks)
+    await coordinator._async_update_data()
+    radii = [c.args[2] for c in mock_overpass_client.fetch_shelters.call_args_list]
+    assert radii == [2000, 5000, 10000]
+    assert len(mock_cache.save.call_args.args[0]) == 5
+
+
+@pytest.mark.asyncio
+async def test_a_place_found_twice_counts_once(coordinator, mock_overpass_client, mock_cache):
+    mock_overpass_client.fetch_shelters = AsyncMock(
+        return_value=[_place("s1", "school", 48.85), _place("s2", "school", 48.86)])
+    await coordinator._async_update_data()
+    assert mock_overpass_client.fetch_shelters.await_count == 3
+    assert len(mock_cache.save.call_args.args[0]) == 2

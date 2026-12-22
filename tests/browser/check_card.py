@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import json
+import random
 import sys
 from pathlib import Path
 
@@ -25,6 +26,28 @@ PIXEL = base64.b64decode(
 )
 EVIL = "<img src=x onerror=\"window.hacked=1\">"
 PARIS, LYON, BERLIN = (48.8566, 2.3522), (45.764, 4.8357), (52.52, 13.405)
+
+# Fictitious: type, name, metres to the north and to the east of Alice, then
+# the ratings without alert and for an earthquake.
+PLACES = [
+    ("subway", "Station Exemple", 250, 300, 6.7, 2),
+    ("bunker", "Bunker Exemple", 800, -900, 7, 2),
+    ("civic", "Mairie Exemple", 450, -350, 6, 3),
+    ("school", "École Exemple", -300, 450, 5.2, 4),
+    ("worship", "Église Exemple", -500, -500, 4.5, 3),
+    ("shelter", "Refuge Exemple", 700, 500, 3.5, 5),
+    ("sports", "Gymnase Exemple", -650, 150, 3.5, 7),
+    ("hospital", "Hôpital Exemple", 100, -800, 4.2, 4),
+    ("government", "Préfecture Exemple", -150, -1100, 4.7, 3),
+    ("police", "Commissariat Exemple", 550, 900, 5.2, 3),
+    ("open_space", "Parc Exemple", -100, 750, 2.7, 10),
+    ("underground_parking", "Parking Exemple", 900, 0, 5.2, 1),
+    # Close together, as in a town.
+    ("school", "École Exemple 2", -320, 520, 5.2, 4),
+    ("worship", "Chapelle Exemple", -270, 500, 4.5, 3),
+    ("worship", "Temple Exemple", -340, 480, 4.5, 3),
+]
+GOOD_FOR = {"open_space": ["earthquake"], "subway": ["storm", "attack", "armed_conflict", "nuclear_chemical"]}
 
 SETUP = """([states, components, config]) => {
   window.calls = 0;
@@ -53,6 +76,30 @@ def states(alice, bob, shelter=None) -> dict:
         result["binary_sensor.alert"] = {"state": "off", "attributes": {
             "shelter_list": "up_to_date", "shelters": [shelter],
         }}
+    return result
+
+
+def town(threat: str | None, best: str | None) -> dict:
+    """Alice and Bob among the places, and the recommendation for Alice."""
+    shelters = [{
+        "type": kind, "name": name, "source": "osm",
+        "lat": PARIS[0] + north / 111_000, "lon": PARIS[1] + east / 73_000,
+        "rating": quake if threat else usual, "good_for": GOOD_FOR.get(kind, ["storm", "flood"]),
+    } for kind, name, north, east, usual, quake in PLACES]
+    result = states(PARIS, (PARIS[0] - 0.006, PARIS[1] - 0.012))
+    result["person.bob"]["attributes"]["friendly_name"] = "Bob"
+    result["binary_sensor.alert"] = {"state": "on" if threat else "off", "attributes": {
+        "shelter_list": "up_to_date", "shelters": shelters, "threat_type": threat,
+        "rated_for": [threat] if threat else ["storm", "earthquake"],
+    }}
+    place = next((s for s in shelters if s["name"] == best), None)
+    result["sensor.alice_shelter_nearest"] = {
+        "state": best or "unknown",
+        "attributes": {"latitude": place["lat"], "longitude": place["lon"], "shelter_type": place["type"]}
+        if place else {},
+    }
+    result["sensor.alice_shelter_distance"] = {"state": "980" if place else "unknown", "attributes": {}}
+    result["sensor.alice_shelter_eta"] = {"state": "11.7" if place else "unknown", "attributes": {}}
     return result
 
 
@@ -111,6 +158,104 @@ def notice(page: Page) -> str:
     return page.locator("#tile-notice").inner_text()
 
 
+def titles(page: Page) -> list[str]:
+    return page.evaluate(
+        "[...card.shadowRoot.querySelectorAll('.shelter-poi-marker')].map(m => m.title)"
+    )
+
+
+def check_town(browser) -> None:
+    """Which places show, without an alert and during one."""
+    for name, threat, best, line, types in (
+        ("5-no-alert", None, "Station Exemple", "Abris polyvalents", 12),
+        ("7-earthquake", "earthquake", "Parc Exemple", "Lieux adaptés : séisme", 9),
+    ):
+        page, _, errors = open_card(browser, town(threat, best), config={"default_zoom": 14})
+        # The group of places on the right has no room for all its markers.
+        assert page.locator("#places-line").inner_text() == f"{line} · zoomez pour voir plus de lieux"
+        shown = {title.split(" : ")[-1] for title in titles(page)}
+        assert len(shown) == types, shown
+        assert ("Bunker" in shown) == (threat is None)
+        # The line stays whole, above the map.
+        box, map_box = page.locator("#places-line").bounding_box(), page.locator("#map").bounding_box()
+        assert box["height"] > 20 and box["y"] + box["height"] <= map_box["y"]
+        shot(page, name)
+        page.locator("[title^='Lieu recommandé']").click()
+        page.wait_for_timeout(500)
+        page.wait_for_load_state("networkidle")
+        popup = page.locator(".leaflet-popup-content").inner_text()
+        assert best in popup and "980 m (~12 min)" in popup and "Adapté : " in popup, popup
+        shot(page, f"{int(name[0]) + 1}-popup-{name[2:]}")
+        assert not errors, errors
+
+    nothing = town("earthquake", None)
+    places = nothing["binary_sensor.alert"]["attributes"]["shelters"]
+    places[:] = [s for s in places if s["rating"] < 3]
+    page, _, _ = open_card(browser, nothing, config={"default_zoom": 14})
+    page.wait_for_timeout(5000)
+    assert page.locator("#places-line").inner_text() == (
+        "Aucun lieu adapté connu : suivez les consignes des autorités"
+    )
+    assert titles(page) == []
+    shot(page, "9-nothing-suited")
+    print("ok  places without an alert, for an earthquake, and none suited")
+
+
+def check_dense(browser) -> None:
+    """A big town, with the recommended place 30 m from Alice."""
+    values = town(None, "Station Exemple")
+    alert = values["binary_sensor.alert"]["attributes"]
+    draw = random.Random(1)
+    for i in range(300):
+        kind, _, _, _, usual, _ = draw.choice(PLACES)
+        alert["shelters"].append({
+            "type": kind, "name": f"Lieu Exemple {i}", "source": "osm", "rating": usual, "good_for": ["storm"],
+            "lat": PARIS[0] + draw.gauss(0, 0.009), "lon": PARIS[1] + draw.gauss(0, 0.013),
+        })
+    best = next(s for s in alert["shelters"] if s["name"] == "Station Exemple")
+    best["lat"], best["lon"] = PARIS[0] + 30 / 111_000, PARIS[1]
+    values["sensor.alice_shelter_nearest"]["attributes"].update(latitude=best["lat"], longitude=best["lon"])
+    page, _, errors = open_card(browser, values)
+
+    def check(name: str) -> int:
+        page.wait_for_load_state("networkidle")
+        page.wait_for_timeout(500)
+        shot(page, name)
+        found = page.evaluate("""() => {
+          const box = m => { const r = m.getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width}; };
+          const all = [...card.shadowRoot.querySelectorAll('.shelter-poi-marker')];
+          const star = all.find(m => m.title.startsWith('Lieu recommandé'));
+          const at = box(star), people = [...card.shadowRoot.querySelectorAll('.shelter-person-marker')].map(box);
+          const others = all.filter(m => m !== star).map(box);
+          return {
+            count: all.length,
+            onTop: star.contains(card.shadowRoot.elementFromPoint(at.x, at.y)),
+            gap: Math.min(...people.map(p => Math.hypot(p.x - at.x, p.y - at.y))),
+            overlaps: others.filter((a, i) => [at, ...others.slice(0, i)].some(b =>
+              Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) < (a.w + b.w) / 2 - 2)).length,
+          };
+        }""")
+        assert found["onTop"] and found["gap"] > 33 and not found["overlaps"], found
+        return found["count"]
+
+    first = check("10-dense")
+    assert page.locator("#places-line").inner_text() == "Abris polyvalents · zoomez pour voir plus de lieux"
+    page.locator("[title^='Lieu recommandé']").click()
+    page.wait_for_timeout(500)
+    page.evaluate("card._map.setZoomAround([48.8566, 2.3522], card._map.getZoom() + 2)")
+    page.wait_for_timeout(1000)
+    assert "Station Exemple" in page.locator(".leaflet-popup-content").inner_text()
+    shot(page, "11-dense-popup-after-zoom")
+    page.evaluate("card._map.closePopup()")
+    page.evaluate("card._map.setView([48.8566, 2.3522], card._map.getZoom(), {animate: false})")
+    closer = check("12-dense-closer")
+    assert first < closer, (first, closer)
+    print(f"ok  dense town: {first} markers, then {closer} two levels closer, in", page.evaluate(
+        "(() => { const t = performance.now(); card._arrangeShelters(); return Math.round(performance.now() - t); })()"
+    ), "ms")
+    assert not errors, errors
+
+
 def people_in_view(page: Page) -> int:
     return page.evaluate("""() => {
       const map = card.shadowRoot.querySelector('#map').getBoundingClientRect();
@@ -144,6 +289,9 @@ def main() -> None:
         assert not page.evaluate("window.hacked")
         assert not errors, errors
         print("ok  Plan IGN, first view, buttons, HTML in names")
+
+        check_town(browser)
+        check_dense(browser)
 
         page, _, _ = open_card(browser, states(BERLIN, BERLIN))
         assert "ne couvre que la France" in notice(page)

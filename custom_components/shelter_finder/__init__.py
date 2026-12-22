@@ -29,6 +29,7 @@ from .const import (
     CONF_CUSTOM_OSM_TAGS,
     CONF_DEFAULT_TRAVEL_MODE,
     CONF_DEPARTMENT,
+    CONF_ENABLED_THREATS,
     CONF_MAX_RE_NOTIFICATIONS,
     CONF_METEO_FRANCE_API_KEY,
     CONF_OSRM_ENABLED,
@@ -226,7 +227,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     config = {**entry.data, **entry.options}
     persons = config.get(CONF_PERSONS, [])
     search_radius = config.get(CONF_SEARCH_RADIUS, DEFAULT_RADIUS)
-    travel_mode = config.get(CONF_DEFAULT_TRAVEL_MODE, DEFAULT_TRAVEL_MODE)
+    # The first setup saves one, the options the other, which is then newer.
+    travel_mode = (
+        config.get(CONF_OSRM_TRANSPORT_MODE)
+        or config.get(CONF_DEFAULT_TRAVEL_MODE, DEFAULT_TRAVEL_MODE)
+    )
     overpass_url = config.get(CONF_OVERPASS_URL, DEFAULT_OVERPASS_URL)
     cache_ttl = config.get(CONF_CACHE_TTL, DEFAULT_CACHE_TTL)
     adaptive_radius = config.get(CONF_ADAPTIVE_RADIUS, True)
@@ -300,6 +305,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         re_notification_interval=re_notif_interval,
         max_re_notifications=max_re_notif,
         routing_service=routing_service,
+        enabled_threats=config.get(CONF_ENABLED_THREATS),
     )
 
     tts_service = TTSService(

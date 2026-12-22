@@ -8,10 +8,17 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .const import SHELTER_LABELS_FR
+
 _LOGGER = logging.getLogger(__name__)
 
 CACHE_FILENAME = "shelter_finder_cache.json"
 POI_FILENAME = "shelter_finder_pois.json"
+
+# Version 1 was a bare list, with stations, shelters and bunkers of any kind,
+# war ruins included. A place without a name was called by its type.
+CACHE_VERSION = 2
+UNCHECKABLE_V1_TYPES = ("subway", "shelter", "bunker")
 
 
 class ShelterCache:
@@ -28,25 +35,27 @@ class ShelterCache:
         self._poi_file = storage_dir / POI_FILENAME
 
     def is_valid(self) -> bool:
-        """Check if the cache is still fresh (blocking I/O)."""
+        """Check if the cache is fresh and of this version (blocking I/O)."""
         if not self._cache_file.exists():
             return False
         age = time.time() - self._cache_file.stat().st_mtime
-        return age < self._ttl_seconds
+        if age >= self._ttl_seconds:
+            return False
+        try:
+            data = json.loads(self._cache_file.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            return True  # load_stale reports it, and it is downloaded again
+        return not isinstance(data, list)  # an old file is replaced at once
 
     def save(self, shelters: list[dict[str, Any]]) -> None:
         self._storage_dir.mkdir(parents=True, exist_ok=True)
-        self._cache_file.write_text(json.dumps(shelters, ensure_ascii=False), encoding="utf-8")
+        content = {"version": CACHE_VERSION, "shelters": shelters}
+        self._cache_file.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
 
     def load(self) -> list[dict[str, Any]]:
         if not self.is_valid():
             return []
-        try:
-            data = json.loads(self._cache_file.read_text(encoding="utf-8"))
-            return data if isinstance(data, list) else []
-        except (json.JSONDecodeError, OSError):
-            _LOGGER.warning("Cache file corrupted, returning empty")
-            return []
+        return self.load_stale() or []
 
     def load_stale(self) -> list[dict[str, Any]] | None:
         """Load cache data regardless of TTL, None if there is none."""
@@ -57,7 +66,20 @@ class ShelterCache:
         except (ValueError, OSError):
             _LOGGER.warning("Cache file unreadable, ignoring it")
             return None
-        return data if isinstance(data, list) else None
+        if isinstance(data, list):
+            kept = [
+                {**s, "name": SHELTER_LABELS_FR[s["name"]]}
+                if s.get("name") in SHELTER_LABELS_FR and s["name"] == s.get("shelter_type")
+                else s
+                for s in data
+                if isinstance(s, dict) and s.get("shelter_type") not in UNCHECKABLE_V1_TYPES
+            ]
+            # Nothing left says nothing about the places around: no list yet.
+            return None if data and not kept else kept
+        if not isinstance(data, dict) or data.get("version") != CACHE_VERSION:
+            return None
+        shelters = data.get("shelters")
+        return shelters if isinstance(shelters, list) else None
 
     def save_pois(self, pois: list[dict[str, Any]]) -> None:
         self._storage_dir.mkdir(parents=True, exist_ok=True)

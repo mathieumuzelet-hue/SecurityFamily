@@ -52,7 +52,10 @@ def ha(hass, enable_custom_integrations, overpass, tmp_path):
 
 
 async def setup(hass, options=None) -> MockConfigEntry:
-    entry = MockConfigEntry(domain=DOMAIN, data={CONF_PERSONS: []}, options=options or {})
+    options = dict(options or {})
+    # Saved by the first setup, never in the options: the sensors need it there.
+    data = {CONF_PERSONS: options.pop(CONF_PERSONS, [])}
+    entry = MockConfigEntry(domain=DOMAIN, data=data, options=options)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
     # The shelter list is downloaded in the background.

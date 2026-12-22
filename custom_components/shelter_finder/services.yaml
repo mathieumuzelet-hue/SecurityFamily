@@ -85,6 +85,7 @@ add_custom_poi:
             - government
             - police
             - open_space
+            - underground_parking
     notes:
       name: Notes
       description: Optional notes (access code, hours, etc.)

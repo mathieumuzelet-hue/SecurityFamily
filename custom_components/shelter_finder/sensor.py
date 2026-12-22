@@ -2,145 +2,192 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
+from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .alert_coordinator import AlertCoordinator
-from .const import CONF_PERSONS, DOMAIN
+from .alert_coordinator import AlertCoordinator, FoundPlace
+from .const import CONF_PERSONS, DOMAIN, MOVED_M
 from .coordinator import ShelterUpdateCoordinator
-from .routing import RoutingService, calculate_eta_minutes, haversine_distance
+from .routing import haversine_distance
+
+_LOGGER = logging.getLogger(__name__)
+
+# A phone on the move causes at most one search, so one request, in this time.
+MOVE_DELAY_S = 30
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     data = hass.data[DOMAIN][entry.entry_id]
     coordinator = data["coordinator"]
     alert_coordinator = data["alert_coordinator"]
-    routing_service = data.get("routing_service")
     persons = entry.data.get(CONF_PERSONS, [])
 
     entities: list[SensorEntity] = []
     for person_id in persons:
         person_name = person_id.split(".")[-1]
-        n = ShelterNearestSensor(coordinator, alert_coordinator, person_id, person_name)
-        d = ShelterDistanceSensor(coordinator, alert_coordinator, person_id, person_name)
-        e = ShelterETASensor(coordinator, alert_coordinator, person_id, person_name)
-        for s in (n, d, e):
-            s._routing_service = routing_service
-        entities.extend([n, d, e])
+        entities.extend(
+            cls(coordinator, alert_coordinator, person_id, person_name)
+            for cls in (ShelterNearestSensor, ShelterDistanceSensor, ShelterETASensor)
+        )
     async_add_entities(entities, update_before_add=True)
     # Updating this one downloads the shelter list: the setup must not wait for it.
     async_add_entities([ShelterAlertTypeSensor(coordinator, alert_coordinator)])
 
 
-def _find_nearest_shelter(
-    shelters: list[dict[str, Any]], lat: float, lon: float,
-) -> dict[str, Any] | None:
-    nearest = None
-    min_dist = float("inf")
-    for shelter in shelters:
-        dist = haversine_distance(lat, lon, shelter["latitude"], shelter["longitude"])
-        if dist < min_dist:
-            min_dist = dist
-            nearest = {**shelter, "distance_m": round(dist)}
-    return nearest
-
-
-async def _async_find_nearest_shelter(
-    routing_service: RoutingService | None,
-    shelters: list[dict[str, Any]],
-    lat: float,
-    lon: float,
-) -> dict[str, Any] | None:
-    if not shelters:
-        return None
-    # Ensure ids
-    normalized = []
-    for s in shelters:
-        if "id" not in s:
-            s = {**s, "id": f"{s.get('latitude')}_{s.get('longitude')}"}
-        normalized.append(s)
-
-    if routing_service is None:
-        best = None
-        best_dist = float("inf")
-        for s in normalized:
-            d = haversine_distance(lat, lon, s["latitude"], s["longitude"])
-            if d < best_dist:
-                best_dist = d
-                best = {**s, "distance_m": round(d), "route_source": "haversine",
-                        "eta_minutes": calculate_eta_minutes(d, "walking")}
-        return best
-
-    # Only the first ones are used. A real route is never shorter than the
-    # straight line, so the nearest shelter is among them.
-    normalized.sort(key=lambda s: haversine_distance(lat, lon, s["latitude"], s["longitude"]))
-    routes = await routing_service.async_get_routes_batch(lat, lon, normalized)
-    best = None
-    best_dist = float("inf")
-    for s in normalized:
-        r = routes.get(s["id"])
-        if r is None:
-            continue
-        if r.distance_m < best_dist:
-            best_dist = r.distance_m
-            best = {
-                **s,
-                "distance_m": round(r.distance_m),
-                "eta_minutes": round(r.eta_seconds / 60.0, 1),
-                "route_source": r.source,
-            }
-    return best
-
-
-def _get_person_coords(hass: HomeAssistant, person_id: str) -> tuple[float, float] | None:
-    state = hass.states.get(person_id)
-    if state is None:
-        return None
-    lat = state.attributes.get("latitude")
-    lon = state.attributes.get("longitude")
-    if lat is None or lon is None:
-        return None
-    return (lat, lon)
-
-
 class _RoutingBackedSensorMixin:
-    """Shared resolver used by nearest/distance/ETA sensors."""
+    """The recommended shelter, shared by the nearest/distance/ETA sensors.
 
-    _routing_service = None
+    During an alert, the place the phones were told about, if there is one.
+    After the last reminder, only until the person moves or the list changes.
+    """
+
     _cached_shelter: dict[str, Any] | None = None
-    _computed_from: list[dict[str, Any]] | None = None
+    # The list, the alert and the threats of the last search; None when the
+    # place comes from the phones.
+    _computed_from: tuple[Any, ...] | None = None
+    # Told to the phones, but since replaced here by a search.
+    _replaced: FoundPlace | None = None
+    _searched_at: tuple[float, float] | None = None
+    _refresh_task: asyncio.Task[None] | None = None
+    _unsub_move: Callable[[], None] | None = None
 
     @property
     def available(self) -> bool:
         """Unavailable, not unknown, while there is nothing to choose from."""
         return self.coordinator.has_list or bool(self.coordinator.data)
 
+    def _basis(self) -> tuple[Any, ...]:
+        alerts = self._alert_coordinator
+        return self.coordinator.data, alerts.alert_id, tuple(alerts.rated_threats)
+
+    def _is_current(self, basis: tuple[Any, ...] | None) -> bool:
+        current = self._basis()
+        # An equal but new list asks for a new search: someone was located.
+        return basis is not None and basis[0] is current[0] and basis[1:] == current[1:]
+
+    def _use_found_place(self) -> bool:
+        """Take the place the phones were told about, if it still counts."""
+        found = self._alert_coordinator.found_place(self._person_id)
+        if found is None or found is self._replaced:
+            return False
+        if found.shelters is not self.coordinator.data and self._may_replace():
+            self._replace_found_place()
+            return False
+        self._cached_shelter, self._computed_from = found.place, None
+        self._searched_at = found.position
+        return True
+
+    def _may_replace(self) -> bool:
+        """Return True if no notification will come with a newer place."""
+        return not self._alert_coordinator.should_re_notify(self._person_id)
+
+    def _replace_found_place(self) -> None:
+        """Search from now on, and keep showing the place meanwhile."""
+        found = self._alert_coordinator.found_place(self._person_id)
+        if found is not None and found is not self._replaced:
+            self._replaced, self._cached_shelter = found, found.place
+            self._computed_from = (None, *self._basis()[1:])
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(async_track_state_change_event(
+            self.hass, self._person_id, self._person_changed,
+        ))
+
+    async def async_will_remove_from_hass(self) -> None:
+        self._cancel_refresh()
+        if self._unsub_move is not None:
+            self._unsub_move()
+        await super().async_will_remove_from_hass()
+
     @callback
     def _handle_coordinator_update(self) -> None:
-        if self.coordinator.data is self._computed_from:
+        if self._use_found_place():
+            self._cancel_refresh()
+            self.async_write_ha_state()
+            self._check_move()  # maybe before the last reminder or being safe
+        elif self._is_current(self._computed_from):
             self.async_write_ha_state()
         else:
-            self.async_schedule_update_ha_state(True)
+            self._start_refresh()
 
-    async def _resolve_shelter(self) -> dict[str, Any] | None:
-        if self._alert_coordinator.is_active:
-            return await self._alert_coordinator.get_best_shelter(self._person_id)
-        shelters = self.coordinator.data or []
-        coords = _get_person_coords(self.hass, self._person_id)
-        if coords is None:
-            return None
-        return await _async_find_nearest_shelter(
-            self._routing_service, shelters, coords[0], coords[1]
+    def _has_moved(self) -> bool:
+        position = self._alert_coordinator.position_of(self._person_id)
+        if position is None:
+            return False
+        found = self._alert_coordinator.found_place(self._person_id)
+        if found is not None and found is not self._replaced and not self._may_replace():
+            return False
+        return (
+            self._searched_at is None
+            or haversine_distance(*self._searched_at, *position) >= MOVED_M
         )
 
+    @callback
+    def _person_changed(self, _event: Event) -> None:
+        self._check_move()
+
+    def _check_move(self) -> None:
+        if self._unsub_move is not None or not self._has_moved():
+            return
+        if self._searched_at is None:  # located at last: no need to wait
+            self._replace_found_place()
+            self._start_refresh()
+        else:
+            self._unsub_move = async_call_later(self.hass, MOVE_DELAY_S, self._after_move)
+
+    @callback
+    def _after_move(self, _now: datetime) -> None:
+        self._unsub_move = None
+        if self._has_moved():  # not if already searched, or back
+            self._replace_found_place()
+            self._start_refresh()
+
+    def _start_refresh(self) -> None:
+        # Not async_schedule_update_ha_state: it ignores the request while a
+        # search is running, and an alert must not wait for that one.
+        self._cancel_refresh()
+        self._refresh_task = self.hass.async_create_task(self._refresh())
+        if not self._refresh_task.done():
+            # Waiting for routes: do not leave the place of another alert.
+            self.async_write_ha_state()
+
+    def _cancel_refresh(self) -> None:
+        if self._refresh_task is not None:
+            self._refresh_task.cancel()
+
+    async def _refresh(self) -> None:
+        try:
+            await self.async_update()
+        except Exception:
+            _LOGGER.exception("Shelter search failed for %s", self._person_id)
+        self.async_write_ha_state()
+
     async def async_update(self) -> None:
-        self._computed_from = self.coordinator.data
-        self._cached_shelter = await self._resolve_shelter()
+        # Again if the alert or the list changes during the search.
+        while not self._use_found_place():
+            basis = self._basis()
+            if self._computed_from is None or self._computed_from[1:] != basis[1:]:
+                # It may be dangerous now: show nothing rather than that.
+                self._cached_shelter = None
+            self._computed_from = basis
+            self._searched_at = self._alert_coordinator.position_of(self._person_id)
+            shelter = await self._alert_coordinator.get_recommended_shelter(self._person_id)
+            if self._is_current(basis) and not self._use_found_place():
+                # Someone who lost their position keeps the place of this alert.
+                if self._searched_at is not None or not self._alert_coordinator.is_active:
+                    self._cached_shelter = shelter
+                return
 
 
 class ShelterNearestSensor(_RoutingBackedSensorMixin, CoordinatorEntity, SensorEntity):
