@@ -2,6 +2,32 @@
 
 All notable changes to Shelter Finder are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+Version 0.6.9. The map background works again: CARTO now asks for a key.
+
+### Added
+- Card options `tile_url` and `tile_attribution`, to choose the map provider.
+- One button per person, and one for everybody, above the map.
+- A message when the map background is not available, for example outside of
+  France with Plan IGN.
+
+### Changed
+- The background comes from Home Assistant (2026.10 or later), else from Plan IGN
+  (France only), instead of CARTO.
+- The map opens on the logged-in person, else on the home, with the people within
+  10 km. It used to show everybody, on top of each other when far apart.
+- The map keeps its position when its page is left and opened again.
+
+### Fixed
+- Browsers could keep the card of the previous version after an update.
+- The browser console shows the real version of the card.
+
+### Security
+- Shelter names and types, names of people and sensor states are no longer
+  inserted as HTML in the map. Shelter names come from OpenStreetMap, which
+  anyone can edit.
+
 ## [0.6.8] — 2026-12-22
 
 Simple options. The options are now a menu of four pages in plain
