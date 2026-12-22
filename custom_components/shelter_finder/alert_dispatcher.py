@@ -11,6 +11,7 @@ from typing import Any
 
 from homeassistant.components import persistent_notification
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.event import async_track_time_interval
 
 from .alert_coordinator import AlertCoordinator
@@ -80,6 +81,10 @@ class AlertDispatcher:
         return self._alerts.is_active
 
     @property
+    def is_drill(self) -> bool:
+        return self._alerts.is_drill
+
+    @property
     def triggered_by(self) -> str | None:
         return self._alerts.triggered_by
 
@@ -109,7 +114,15 @@ class AlertDispatcher:
         drill: bool = False,
         message: str = "",
     ) -> None:
-        """Start an alert, replacing the active one. Does not wait for the sends."""
+        """Start an alert, replacing the active one. Does not wait for the sends.
+
+        A drill never replaces a real alert: ServiceValidationError is raised.
+        """
+        if drill and self._alerts.is_active and not self._alerts.is_drill:
+            _LOGGER.warning("Drill refused: a real alert is active")
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="drill_during_real_alert",
+            )
         self._alerts.trigger(threat_type, triggered_by=triggered_by, drill=drill)
         self._message = message
         self._stop_reminders()

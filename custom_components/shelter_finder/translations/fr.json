@@ -52,7 +52,7 @@
           "re_notification_interval": "Délai entre deux relances (minutes)",
           "max_re_notifications": "Nombre maximum de relances (0 = aucune)",
           "tts_enabled": "Annonces vocales",
-          "tts_service": "Service vocal (auto = détection)",
+          "tts_service": "Service vocal (auto, service ou moteur tts.xxx)",
           "tts_media_players": "Enceintes (vide = toutes celles disponibles)",
           "tts_volume": "Volume des annonces (0 à 1)"
         },
@@ -81,6 +81,11 @@
     "alert_source_key_expiring": {
       "title": "La clé d'API Météo-France expire bientôt",
       "description": "La clé d'API Météo-France expire le {date}. Après cette date, aucune alerte automatique ne sera reçue.\n\nGénérez une nouvelle clé sur {portal_url} et saisissez-la dans les options de Shelter Finder."
+    }
+  },
+  "exceptions": {
+    "drill_during_real_alert": {
+      "message": "Une vraie alerte est en cours : l'exercice a été refusé. Annulez d'abord l'alerte."
     }
   }
 }

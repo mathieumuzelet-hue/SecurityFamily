@@ -4,13 +4,16 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
@@ -178,7 +181,12 @@ async def test_webhook_answers_before_the_phones(ha, phones, start) -> None:
 async def test_real_alert_bypasses_silent_mode(ha, phones, start) -> None:
     await start()
     await press(ha, "trigger_alert")
-    data = phones.of("alice")[0]["data"]
+    assert_critical(phones.of("alice")[0])
+
+
+def assert_critical(notification: dict) -> None:
+    assert not notification["title"].startswith("[EXERCICE]")
+    data = notification["data"]
     assert data["push"] == {"sound": {"name": "default", "critical": 1, "volume": 1.0}}
     assert (data["channel"], data["priority"], data["ttl"]) == ("alarm_stream", "high", 0)
 
@@ -398,3 +406,85 @@ async def test_voice_failure_is_only_logged(ha, phones, start, caplog) -> None:
         await press(ha, "trigger_alert")
     assert len(phones.received) == 2
     assert "Voice announcement failed" in caplog.text
+
+
+async def _drill_by_service(hass):
+    await service(hass, "trigger_alert", threat_type="flood", drill=True)
+
+
+async def _drill_by_button(hass):
+    await press(hass, "drill_alert_flood")
+
+
+@pytest.mark.parametrize("drill", [_drill_by_service, _drill_by_button])
+async def test_drill_never_replaces_a_real_alert(ha, phones, start, freezer, caplog, drill) -> None:
+    await start(max_re_notifications=1)
+    await press(ha, "trigger_alert")
+    tap(ha, phones.of("alice")[0])
+    await ha.async_block_till_done()
+    with pytest.raises(ServiceValidationError) as err:
+        await drill(ha)
+    assert err.value.translation_domain == DOMAIN
+    for language in ("en", "fr"):
+        texts = await async_get_translations(ha, language, "exceptions", [DOMAIN])
+        assert f"component.{DOMAIN}.exceptions.{err.value.translation_key}.message" in texts
+    assert "Drill refused" in caplog.text
+    attributes = alert(ha).attributes
+    assert (attributes["threat_type"], attributes["drill"]) == ("storm", False)
+    assert attributes["persons_safe"] == [ALICE]
+    await advance(ha, freezer, 5)  # the reminders of the real alert go on
+    assert [n["title"] for n in phones.of("bob")] == ["Shelter Finder - storm"] * 2
+
+
+async def test_drill_can_replace_a_drill(ha, phones, start) -> None:
+    await start()
+    await press(ha, "drill_alert")
+    await press(ha, "drill_alert_flood")
+    assert alert(ha).attributes["threat_type"] == "flood"
+
+
+@pytest.mark.parametrize("trigger", [_by_service, _by_button, _by_webhook])
+async def test_real_alert_replaces_a_drill(ha, phones, start, freezer, trigger) -> None:
+    await start(max_re_notifications=1)
+    await press(ha, "drill_alert_flood")
+    await advance(ha, freezer, 4)
+    await trigger(ha)
+    assert alert(ha).attributes["drill"] is False
+    await advance(ha, freezer, 2)  # the drill's reminder must be gone
+    await advance(ha, freezer, 3.1)
+    await advance(ha, freezer, 10)
+    drill, first, reminder = phones.of("alice")
+    assert_quiet(drill)
+    assert drill["data"]["tag"] == first["data"]["tag"]
+    assert_critical(first)
+    assert_critical(reminder)
+
+
+async def test_meteo_france_replaces_a_forgotten_drill(ha, phones, freezer) -> None:
+    freezer.move_to("2026-07-14T21:30:00Z")
+    session = FakeSession(geo=geo("paris"), DPVigilance=vigilance("2026-07-14_heat_red"))
+    session.answers["DPVigilance"], red = FakeResponse(status=503), session.answers["DPVigilance"]
+    with patch(f"{PKG}.async_get_clientsession", return_value=session):
+        entry = await setup(ha, {
+            CONF_PERSONS: [ALICE, BOB], "provider_meteo_france": True,
+            "meteo_france_api_key": "not-a-real-key", "department": "75",
+            "max_re_notifications": 1, "re_notification_interval": 5,
+        })
+        await ha.async_block_till_done(wait_background_tasks=True)
+    await press(ha, "drill_alert_flood")
+    session.answers["DPVigilance"] = red
+    await ha.data[DOMAIN][entry.entry_id]["alert_provider_manager"].async_poll_once()
+    await ha.async_block_till_done()
+    await advance(ha, freezer, 5.1)
+    drill, first, reminder = phones.of("alice")
+    assert_quiet(drill)
+    for notification in (first, reminder):
+        assert_critical(notification)
+        assert notification["message"].startswith("Vigilance rouge canicule (75)\n\nALERTE STORM")
+
+
+async def test_readme_names_the_real_entities(ha, phones, start) -> None:
+    await start()
+    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    documented = set(re.findall(r"button\.[a-z_{}]+", readme))
+    assert documented == set(ha.states.async_entity_ids("button"))

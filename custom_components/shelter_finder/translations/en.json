@@ -52,7 +52,7 @@
           "re_notification_interval": "Time between reminders (minutes)",
           "max_re_notifications": "Maximum number of reminders (0 = none)",
           "tts_enabled": "Voice announcements",
-          "tts_service": "Voice service (auto = detect)",
+          "tts_service": "Voice service (auto, a service, or a tts.xxx engine)",
           "tts_media_players": "Speakers (empty = all available)",
           "tts_volume": "Announcement volume (0 to 1)"
         },
@@ -81,6 +81,11 @@
     "alert_source_key_expiring": {
       "title": "Météo-France API key expires soon",
       "description": "The Météo-France API key expires on {date}. After that date, no automatic alert will be received.\n\nGenerate a new key on {portal_url} and enter it in the Shelter Finder options."
+    }
+  },
+  "exceptions": {
+    "drill_during_real_alert": {
+      "message": "A real alert is active: the drill was refused. Cancel the alert first."
     }
   }
 }

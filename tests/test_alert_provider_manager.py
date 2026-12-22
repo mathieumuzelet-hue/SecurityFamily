@@ -38,7 +38,9 @@ class _FakeCoordinator:
         self._active = False
         self._threat: str | None = None
         self._by: str | None = None
+        self._drill = False
         self.trigger_calls: list[tuple[str, str]] = []
+        self.messages: list[str] = []
         self.cancel_calls = 0
 
     @property
@@ -49,9 +51,15 @@ class _FakeCoordinator:
     def triggered_by(self) -> str | None:
         return self._by
 
+    @property
+    def is_drill(self) -> bool:
+        return self._drill
+
     def trigger(
         self, threat_type: str, triggered_by: str = "manual", drill: bool = False,
+        message: str = "",
     ) -> None:
+        self.messages.append(message)
         self._active = True
         self._threat = threat_type
         self._by = triggered_by
@@ -62,6 +70,7 @@ class _FakeCoordinator:
         self._active = False
         self._threat = None
         self._by = None
+        self._drill = False
         self.cancel_calls += 1
 
 
@@ -364,10 +373,34 @@ async def test_same_threat_takes_over_silently():
 
 
 @pytest.mark.asyncio
-async def test_alert_hidden_by_a_drill_triggers_once_the_drill_ends():
+async def test_alert_replaces_a_drill_at_once():
     provider = _FakeProvider([_alert("a1")])
     coord = _FakeCoordinator()
     coord.trigger("storm", triggered_by="button", drill=True)
+    mgr = _manager(provider, coord)
+    await mgr.async_poll_once()
+    assert coord.trigger_calls[-1] == ("flood", "provider:fake")
+    assert not coord.is_drill
+    assert coord.messages[-1] == "t"  # the title of the alert
+
+
+@pytest.mark.asyncio
+async def test_alert_cancelled_by_the_user_does_not_come_back_through_a_drill():
+    provider = _FakeProvider([_alert("a1")])
+    coord = _FakeCoordinator()
+    mgr = _manager(provider, coord)
+    await mgr.async_poll_once()
+    coord.cancel()
+    coord.trigger("storm", triggered_by="button", drill=True)
+    await mgr.async_poll_once()
+    assert coord.is_drill
+
+
+@pytest.mark.asyncio
+async def test_alert_hidden_by_a_manual_one_triggers_once_that_one_ends():
+    provider = _FakeProvider([_alert("a1")])
+    coord = _FakeCoordinator()
+    coord.trigger("storm", triggered_by="button")
     mgr = _manager(provider, coord)
     await mgr.async_poll_once()
     assert len(coord.trigger_calls) == 1

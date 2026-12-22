@@ -164,9 +164,9 @@ class AlertProviderManager:
         active = self._active
 
         if active is None:
-            # A drill or a manual alert is not replaced: `new` stays new and
-            # triggers when that one is cancelled.
-            if new and not self._dispatcher.is_active:
+            # A drill is replaced at once. A real manual alert is not: `new`
+            # stays new and triggers when that one is cancelled.
+            if new and (not self._dispatcher.is_active or self._dispatcher.is_drill):
                 self._trigger(new[0])
             return
 
@@ -202,6 +202,7 @@ class AlertProviderManager:
         self._dispatcher.trigger(
             alert.threat_type,
             triggered_by=f"{_PROVIDER_TRIGGER_PREFIX}{alert.source}",
+            message=alert.title,
         )
         _LOGGER.info(
             "Automatic alert %s (%s, %s) from %s",

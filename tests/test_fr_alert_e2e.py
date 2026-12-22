@@ -20,7 +20,10 @@ async def test_red_vigilance_at_home_triggers_and_survives_an_outage():
     session = FakeSession(geo=geo("paris"), DPVigilance=vigilance("2026-07-14_heat_red"))
     now = [datetime(2026, 7, 14, 21, 30, tzinfo=timezone.utc)]
     coord = AlertCoordinator(hass=hass, shelter_coordinator=MagicMock(), persons=[])
-    coord.trigger = MagicMock(wraps=coord.trigger)
+    activate = coord.trigger
+    coord.trigger = MagicMock(
+        side_effect=lambda threat, triggered_by, message: activate(threat, triggered_by),
+    )
     manager = AlertProviderManager(
         hass=hass,
         providers=[MeteoFranceProvider(
