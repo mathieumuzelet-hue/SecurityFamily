@@ -46,7 +46,8 @@ Alerts can be fired manually, via an external webhook, or automatically by the M
 
 - **Options plus simples** : un menu de quatre pages enregistrées séparément, avec des libellés clairs, en français et en anglais.
 - **Clé Météo-France vérifiée** dès l'enregistrement : une clé refusée est signalée tout de suite.
-- _Simpler options: a menu of four pages saved separately, plain wording, and a Météo-France key checked when saved._
+- **Démarrage sans attendre la liste des abris** : si les serveurs Overpass sont lents ou en panne, les alertes fonctionnent quand même et la liste arrive plus tard.
+- _Simpler options: a menu of four pages saved separately, plain wording, and a Météo-France key checked when saved. The integration starts, and alerts work, even when Overpass is down._
 
 ### v0.6.7
 
@@ -274,6 +275,14 @@ Le `binary_sensor.alert` expose :
 - `drill` — `true` si mode exercice (v0.6)
 - `persons_total` — liste des personnes suivies (v0.6.7)
 - `persons_safe` — liste des personnes ayant confirmé être en sécurité
+- `shelter_count` — nombre d'abris connus, vide tant qu'aucune liste n'a pu être téléchargée (v0.6.8)
+- `shelter_list` — état de la liste des abris (v0.6.8) : `searching` (premier téléchargement en cours), `missing` (échec, aucune liste), `outdated` (ancienne liste, en attente de mise à jour), `up_to_date`
+
+### Quand la liste des abris n'arrive pas
+
+La liste vient de serveurs Overpass publics, parfois lents ou en panne. Shelter Finder démarre sans les attendre : boutons, notifications et vigilance Météo-France fonctionnent, et une alerte prévient tout le monde même sans abri à proposer. La dernière liste téléchargée, même ancienne, sert en attendant. S'il n'y en a aucune, les capteurs d'abri sont `unavailable` et la carte l'indique.
+
+Après un échec, un nouvel essai a lieu au bout de 5, 15, 30 puis 60 minutes, puis toutes les heures. Au démarrage de Home Assistant, la recherche et les alertes automatiques commencent une fois le démarrage terminé, quand la position des personnes et les téléphones sont connus.
 
 ### Truc rapide pour tout lister
 

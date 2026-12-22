@@ -6,7 +6,7 @@ from typing import Any
 
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -32,8 +32,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         for s in (n, d, e):
             s._routing_service = routing_service
         entities.extend([n, d, e])
-    entities.append(ShelterAlertTypeSensor(coordinator, alert_coordinator))
     async_add_entities(entities, update_before_add=True)
+    # Updating this one downloads the shelter list: the setup must not wait for it.
+    async_add_entities([ShelterAlertTypeSensor(coordinator, alert_coordinator)])
 
 
 def _find_nearest_shelter(
@@ -109,6 +110,19 @@ class _RoutingBackedSensorMixin:
 
     _routing_service = None
     _cached_shelter: dict[str, Any] | None = None
+    _computed_from: list[dict[str, Any]] | None = None
+
+    @property
+    def available(self) -> bool:
+        """Unavailable, not unknown, while there is nothing to choose from."""
+        return self.coordinator.has_list or bool(self.coordinator.data)
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        if self.coordinator.data is self._computed_from:
+            self.async_write_ha_state()
+        else:
+            self.async_schedule_update_ha_state(True)
 
     async def _resolve_shelter(self) -> dict[str, Any] | None:
         if self._alert_coordinator.is_active:
@@ -122,6 +136,7 @@ class _RoutingBackedSensorMixin:
         )
 
     async def async_update(self) -> None:
+        self._computed_from = self.coordinator.data
         self._cached_shelter = await self._resolve_shelter()
 
 
@@ -202,6 +217,10 @@ class ShelterAlertTypeSensor(CoordinatorEntity, SensorEntity):
     def __init__(self, coordinator: ShelterUpdateCoordinator, alert_coordinator: AlertCoordinator) -> None:
         super().__init__(coordinator)
         self._alert_coordinator = alert_coordinator
+
+    @property
+    def available(self) -> bool:
+        return True  # an alert does not depend on the shelter list
 
     @property
     def native_value(self) -> str:

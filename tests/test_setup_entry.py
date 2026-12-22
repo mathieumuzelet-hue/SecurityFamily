@@ -21,7 +21,6 @@ from custom_components.shelter_finder.const import (
     DOMAIN,
     OSRM_PUBLIC_URLS,
 )
-from custom_components.shelter_finder.overpass import OverpassError
 from tests.fakes import FakeSession, geo, vigilance
 
 PKG = "custom_components.shelter_finder"
@@ -56,20 +55,9 @@ async def setup(hass, options=None) -> MockConfigEntry:
     entry = MockConfigEntry(domain=DOMAIN, data={CONF_PERSONS: []}, options=options or {})
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    # The shelter list is downloaded in the background.
+    await hass.async_block_till_done(wait_background_tasks=True)
     return entry
-
-
-@pytest.mark.asyncio
-async def test_first_install_with_overpass_down_is_retried(ha, overpass) -> None:
-    overpass.side_effect = OverpassError("down")
-    entry = await setup(ha)
-    assert entry.state is ConfigEntryState.SETUP_RETRY
-
-    overpass.side_effect = None
-    await ha.config_entries.async_reload(entry.entry_id)
-    await ha.async_block_till_done()
-    assert entry.state is ConfigEntryState.LOADED
 
 
 @pytest.mark.asyncio

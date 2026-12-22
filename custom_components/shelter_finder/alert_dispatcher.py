@@ -200,7 +200,8 @@ class AlertDispatcher:
 
     def _refresh_entities(self) -> None:
         try:
-            self._coordinator.async_set_updated_data(self._coordinator.data or [])
+            # Not async_set_updated_data, which would put off the next download.
+            self._coordinator.async_update_listeners()
         except Exception:
             _LOGGER.exception("Failed to refresh the entities")
 

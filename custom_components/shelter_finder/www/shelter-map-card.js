@@ -14,6 +14,13 @@ const SHELTER_LABELS = {
   shelter: "S", sports: "G", hospital: "H", government: "G", open_space: "O",
 };
 
+// By value of the shelter_list attribute of binary_sensor.alert
+const LIST_NOTICES = {
+  searching: "Recherche des abris en cours\u2026",
+  missing: "Liste des abris indisponible pour l'instant. Nouvel essai automatique.",
+  outdated: "Liste des abris ancienne, mise \u00e0 jour en attente.",
+};
+
 function _loadLeafletScript() {
   return new Promise(function(resolve, reject) {
     if (window.L) { resolve(window.L); return; }
@@ -100,6 +107,7 @@ class ShelterMapCard extends HTMLElement {
   set hass(hass) {
     var old = this._hass;
     this._hass = hass;
+    this._updateListNotice(hass);
     if (this._map && this._L) {
       this._updatePersonMarkers(hass, old);
       this._updateShelterMarkers(hass);
@@ -118,6 +126,8 @@ class ShelterMapCard extends HTMLElement {
       ".alert-banner { background: #e53e3e; color: white; text-align: center; padding: 8px; font-weight: bold; font-size: 14px; letter-spacing: 1px; border-radius: 12px 12px 0 0; display: none; }" +
       ".alert-banner.active { display: block; }" +
       ".alert-banner.drill { background: #d69e2e; }" +
+      ".list-notice { padding: 8px 16px; font-size: 14px; background: #fefcbf; color: #744210; display: none; }" +
+      ".list-notice.active { display: block; }" +
       ".shelter-person-marker, .shelter-poi-marker { background: transparent !important; border: none !important; }" +
       "ha-card { overflow: hidden; }" +
       "@keyframes shelter-pulse { 0%,100% { transform:scale(1); opacity:0.25; } 50% { transform:scale(1.4); opacity:0.08; } }";
@@ -135,11 +145,17 @@ class ShelterMapCard extends HTMLElement {
 
     var card = document.createElement("ha-card");
     card.header = this.config.title;
+    var notice = document.createElement("div");
+    notice.className = "list-notice";
+    notice.id = "list-notice";
+    card.appendChild(notice);
     var mapDiv = document.createElement("div");
     mapDiv.id = "map";
     mapDiv.style.height = this.config.height;
     card.appendChild(mapDiv);
     root.appendChild(card);
+
+    if (this._hass) this._updateListNotice(this._hass);
 
     var self = this;
     setTimeout(function() { self._initMap(); }, 100);
@@ -220,6 +236,16 @@ class ShelterMapCard extends HTMLElement {
       banner.classList.remove("active");
       banner.classList.remove("drill");
     }
+  }
+
+  // Says why the map has no shelters. Does not need the map itself.
+  _updateListNotice(hass) {
+    var notice = this.shadowRoot ? this.shadowRoot.querySelector("#list-notice") : null;
+    if (!notice) return;
+    var alertState = hass.states["binary_sensor.alert"];
+    var text = alertState && LIST_NOTICES[alertState.attributes.shelter_list];
+    notice.textContent = text || "";
+    notice.classList.toggle("active", !!text);
   }
 
   _updatePersonMarkers(hass, prevHass) {
