@@ -26,13 +26,14 @@ from .const import (
     CONF_CACHE_TTL,
     CONF_CUSTOM_OSM_TAGS,
     CONF_DEFAULT_TRAVEL_MODE,
+    CONF_DEPARTMENT,
     CONF_MAX_RE_NOTIFICATIONS,
+    CONF_METEO_FRANCE_API_KEY,
     CONF_OSRM_ENABLED,
     CONF_OSRM_MODE,
     CONF_OSRM_URL,
     CONF_OVERPASS_URL,
     CONF_PERSONS,
-    CONF_PROVIDER_ALERT_RADIUS_KM,
     CONF_PROVIDER_AUTO_CANCEL,
     CONF_PROVIDER_METEO_FRANCE,
     CONF_PROVIDER_MIN_SEVERITY,
@@ -68,6 +69,7 @@ from .const import (
     THREAT_TYPES,
 )
 from .coordinator import ShelterUpdateCoordinator
+from .department import DepartmentResolver
 from .overpass import OverpassClient
 from .routing import RoutingService, is_public_osrm_url, resolve_osrm_url
 from .tts_service import TTSService, build_shelters_by_person
@@ -108,6 +110,7 @@ def _build_alert_provider_manager(
     config: dict,
     alert_coordinator: AlertCoordinator,
     trigger_callback,
+    cancel_callback=None,
 ) -> AlertProviderManager | None:
     """Build the FR-Alert manager from config; returns None if no provider is enabled."""
     if config.get(CONF_REMOVED_GEORISQUES):
@@ -120,25 +123,24 @@ def _build_alert_provider_manager(
 
     providers = []
     if config.get(CONF_PROVIDER_METEO_FRANCE, False):
-        providers.append(MeteoFranceProvider(session=session))
+        providers.append(MeteoFranceProvider(
+            session=session,
+            api_key=config.get(CONF_METEO_FRANCE_API_KEY),
+            department_resolver=DepartmentResolver(session, config.get(CONF_DEPARTMENT)),
+        ))
     if not providers:
         return None
 
     raw_interval = int(config.get(CONF_PROVIDER_POLL_INTERVAL, DEFAULT_PROVIDER_POLL_INTERVAL))
     polling_interval = max(PROVIDER_POLL_INTERVAL_MIN, min(PROVIDER_POLL_INTERVAL_MAX, raw_interval))
 
-    # Default alert radius = same as shelter search radius (converted to km)
-    search_radius_m = config.get(CONF_SEARCH_RADIUS, DEFAULT_RADIUS)
-    default_radius_km = float(search_radius_m) / 1000.0
-    radius_km = float(config.get(CONF_PROVIDER_ALERT_RADIUS_KM, default_radius_km))
-
     return AlertProviderManager(
         hass=hass,
         providers=providers,
         alert_coordinator=alert_coordinator,
         trigger_callback=trigger_callback,
+        cancel_callback=cancel_callback,
         polling_interval=polling_interval,
-        radius_km=radius_km,
         auto_cancel=bool(config.get(CONF_PROVIDER_AUTO_CANCEL, DEFAULT_PROVIDER_AUTO_CANCEL)),
         min_severity=config.get(CONF_PROVIDER_MIN_SEVERITY, DEFAULT_PROVIDER_MIN_SEVERITY),
     )
@@ -273,10 +275,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         config=config,
         alert_coordinator=alert_coordinator,
         trigger_callback=_on_provider_trigger,
+        cancel_callback=lambda: _notify_coordinators(hass),
     )
     hass.data[DOMAIN][entry.entry_id]["alert_provider_manager"] = provider_manager
-    if provider_manager is not None:
-        await provider_manager.async_start()
 
     if not hass.services.has_service(DOMAIN, "trigger_alert"):
         _register_services(hass)
@@ -288,6 +289,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         _LOGGER.debug("Webhook %s already registered, skipping", webhook_id)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    if provider_manager is not None:
+        await provider_manager.async_start()
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
 
     # Onboarding notification
     shelter_count = len(coordinator.data) if coordinator.data else 0
@@ -308,6 +313,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
 
     return True
+
+
+async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Apply new options at once instead of at the next restart."""
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

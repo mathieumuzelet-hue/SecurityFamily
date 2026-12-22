@@ -109,3 +109,14 @@ async def test_saved_georisques_option_is_ignored_with_a_warning(ha, caplog) -> 
 async def test_no_georisques_warning_when_it_was_off(ha, caplog) -> None:
     await setup(ha, {"provider_georisques": False})
     assert "Georisques" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_changed_options_apply_without_a_restart(ha) -> None:
+    entry = await setup(ha)
+    assert ha.data[DOMAIN][entry.entry_id]["alert_provider_manager"] is None
+    ha.config_entries.async_update_entry(entry, options={"provider_meteo_france": True})
+    await ha.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert ha.data[DOMAIN][entry.entry_id]["alert_provider_manager"] is not None
+    assert await ha.config_entries.async_unload(entry.entry_id)

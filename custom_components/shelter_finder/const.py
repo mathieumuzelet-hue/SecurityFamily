@@ -131,7 +131,8 @@ CONF_PROVIDER_METEO_FRANCE = "provider_meteo_france"
 CONF_PROVIDER_POLL_INTERVAL = "provider_poll_interval"
 CONF_PROVIDER_MIN_SEVERITY = "provider_min_severity"
 CONF_PROVIDER_AUTO_CANCEL = "provider_auto_cancel"
-CONF_PROVIDER_ALERT_RADIUS_KM = "provider_alert_radius_km"
+CONF_METEO_FRANCE_API_KEY = "meteo_france_api_key"
+CONF_DEPARTMENT = "department"  # optional, wins over the zone.home lookup
 
 DEFAULT_PROVIDER_METEO_FRANCE = False
 DEFAULT_PROVIDER_POLL_INTERVAL = 60  # seconds
@@ -139,7 +140,6 @@ PROVIDER_POLL_INTERVAL_MIN = 30
 PROVIDER_POLL_INTERVAL_MAX = 300
 DEFAULT_PROVIDER_MIN_SEVERITY = "severe"
 DEFAULT_PROVIDER_AUTO_CANCEL = True
-DEFAULT_PROVIDER_ALERT_RADIUS_KM = 10  # km
 
 # Removed in v0.6.6 (it lists permanent risks, not alerts). May still be
 # present in the options of older installs: ignored with a warning.

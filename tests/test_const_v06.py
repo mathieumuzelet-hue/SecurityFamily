@@ -11,7 +11,6 @@ def test_v06_conf_keys_exist() -> None:
     assert const.CONF_PROVIDER_POLL_INTERVAL == "provider_poll_interval"
     assert const.CONF_PROVIDER_MIN_SEVERITY == "provider_min_severity"
     assert const.CONF_PROVIDER_AUTO_CANCEL == "provider_auto_cancel"
-    assert const.CONF_PROVIDER_ALERT_RADIUS_KM == "provider_alert_radius_km"
     # Routage
     assert const.CONF_OSRM_ENABLED == "osrm_enabled"
     assert const.CONF_OSRM_MODE == "osrm_mode"

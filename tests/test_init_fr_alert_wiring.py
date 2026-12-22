@@ -18,8 +18,9 @@ async def test_build_alert_provider_manager_enabled():
     config = {
         const.CONF_PROVIDER_METEO_FRANCE: True,
         const.CONF_PROVIDER_POLL_INTERVAL: 90,
-        const.CONF_PROVIDER_ALERT_RADIUS_KM: 15,
         const.CONF_PROVIDER_AUTO_CANCEL: False,
+        const.CONF_METEO_FRANCE_API_KEY: "not-a-real-key",
+        const.CONF_DEPARTMENT: "2A",
         const.CONF_PROVIDER_MIN_SEVERITY: "moderate",
     }
     alert_coord = MagicMock()
@@ -33,8 +34,9 @@ async def test_build_alert_provider_manager_enabled():
 
     assert manager is not None
     assert len(manager._providers) == 1
+    assert manager._providers[0]._api_key == "not-a-real-key"
+    assert manager._providers[0].department == "2A"
     assert manager._polling_interval == 90
-    assert manager._radius_km == 15
     assert manager._auto_cancel is False
     assert manager._min_severity == "moderate"
 

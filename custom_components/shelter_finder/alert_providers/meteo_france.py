@@ -1,178 +1,197 @@
-"""Meteo France vigilance alert provider (public JSON feed)."""
+"""Meteo-France vigilance, official API (free key required)."""
 
 from __future__ import annotations
 
-import logging
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import aiohttp
 
-from .._geo import haversine_km
-from .base import AlertProvider, GouvAlert, parse_iso8601
+from ..const import SEVERITY_RANK, USER_AGENT
+from ..department import DepartmentResolver
+from .base import (
+    AlertProvider,
+    ApiKeyMissingError,
+    ApiKeyRejectedError,
+    GouvAlert,
+    ProviderError,
+    parse_iso8601,
+)
 
-_LOGGER = logging.getLogger(__name__)
-
-METEO_FRANCE_URL = "https://vigilance.meteofrance.fr/data/vigilance.json"
+METEO_FRANCE_URL = (
+    "https://public-api.meteofrance.fr/public/DPVigilance/v1/cartevigilance/encours"
+)
 HTTP_TIMEOUT_SECONDS = 10
 
-# Department centroid table (code -> (lat, lon)). Metropolitan France + Corsica.
-# Centroids are approximate; precision to 0.1 deg is sufficient because we
-# buffer with `radius_km + 80km` to cover a whole department.
-DEPARTMENT_CENTROIDS: dict[str, tuple[float, float]] = {
-    "01": (46.20, 5.35), "02": (49.55, 3.55), "03": (46.40, 3.20),
-    "04": (44.10, 6.25), "05": (44.65, 6.30), "06": (43.95, 7.15),
-    "07": (44.75, 4.40), "08": (49.60, 4.65), "09": (42.95, 1.50),
-    "10": (48.30, 4.15), "11": (43.10, 2.45), "12": (44.30, 2.75),
-    "13": (43.55, 5.10), "14": (49.10, -0.35), "15": (45.05, 2.65),
-    "16": (45.70, 0.15), "17": (45.75, -0.65), "18": (47.05, 2.50),
-    "19": (45.35, 1.85), "21": (47.40, 4.80), "22": (48.40, -2.85),
-    "23": (46.10, 2.05), "24": (45.10, 0.75), "25": (47.15, 6.40),
-    "26": (44.70, 5.15), "27": (49.10, 0.95), "28": (48.45, 1.45),
-    "29": (48.25, -4.05), "2A": (41.85, 8.90), "2B": (42.40, 9.20),
-    "30": (44.05, 4.25), "31": (43.40, 1.45), "32": (43.65, 0.50),
-    "33": (44.85, -0.55), "34": (43.60, 3.45), "35": (48.15, -1.65),
-    "36": (46.80, 1.55), "37": (47.30, 0.75), "38": (45.25, 5.65),
-    "39": (46.75, 5.65), "40": (43.95, -0.75), "41": (47.60, 1.45),
-    "42": (45.65, 4.30), "43": (45.10, 3.85), "44": (47.30, -1.65),
-    "45": (47.90, 2.25), "46": (44.60, 1.65), "47": (44.35, 0.65),
-    "48": (44.50, 3.55), "49": (47.35, -0.55), "50": (49.10, -1.10),
-    "51": (49.00, 4.35), "52": (48.10, 5.15), "53": (48.10, -0.65),
-    "54": (48.70, 6.15), "55": (48.95, 5.40), "56": (47.85, -2.80),
-    "57": (49.05, 6.60), "58": (47.05, 3.50), "59": (50.45, 3.15),
-    "60": (49.40, 2.45), "61": (48.60, 0.15), "62": (50.45, 2.45),
-    "63": (45.75, 3.15), "64": (43.25, -0.75), "65": (43.05, 0.15),
-    "66": (42.60, 2.55), "67": (48.65, 7.65), "68": (47.95, 7.35),
-    "69": (45.75, 4.70), "70": (47.65, 6.15), "71": (46.60, 4.50),
-    "72": (48.00, 0.20), "73": (45.45, 6.65), "74": (46.00, 6.45),
-    "75": (48.85, 2.35), "76": (49.65, 1.05), "77": (48.55, 3.05),
-    "78": (48.80, 1.95), "79": (46.55, -0.25), "80": (49.95, 2.30),
-    "81": (43.85, 2.15), "82": (44.05, 1.40), "83": (43.45, 6.25),
-    "84": (44.00, 5.15), "85": (46.70, -1.40), "86": (46.55, 0.45),
-    "87": (45.90, 1.25), "88": (48.20, 6.45), "89": (47.80, 3.55),
-    "90": (47.65, 6.95), "91": (48.50, 2.25), "92": (48.85, 2.25),
-    "93": (48.90, 2.50), "94": (48.80, 2.45), "95": (49.05, 2.15),
+# The map weighs ~200 KB and changes a few times a day. The margin keeps a
+# 5-minute polling from skipping every other download because of timer jitter.
+MIN_FETCH_INTERVAL = timedelta(minutes=5)
+FETCH_MARGIN = timedelta(seconds=2)
+
+# phenomenon_id -> (French name, threat type).
+#
+# Snow/ice and heat wave are mapped to "storm": same response (stay inside)
+# and closest shelter scoring. Not supported: 7 (extreme cold), 8 (avalanches)
+# and 9 (coastal flooding). No public feed exposes "attack" and
+# "armed_conflict", which stay manual / webhook / button only.
+PHENOMENA: dict[str, tuple[str, str]] = {
+    "1": ("vent", "storm"),
+    "2": ("pluie-inondation", "flood"),
+    "3": ("orages", "storm"),
+    "4": ("crues", "flood"),
+    "5": ("neige-verglas", "storm"),
+    "6": ("canicule", "storm"),
 }
 
-# Meteo France phenomenon -> Shelter Finder threat_type.
-#
-# Deliberately unmapped threats: "attack" and "armed_conflict" — no public
-# French government feed currently exposes those categories, so they remain
-# available only via manual / webhook / button triggers.
-#
-# "neige-verglas" (snow/ice) and "canicule" (heatwave) are mapped to "storm"
-# because they share the same response pattern (shelter-in-place, avoid
-# exposure) and the closest available shelter scoring profile. If a
-# dedicated cold/heat threat type is ever added to THREAT_TYPES, these
-# keywords should move accordingly.
-_WIND_KEYWORDS = {"vent"}
-_STORM_KEYWORDS = {"orages", "orage"}
-_FLOOD_KEYWORDS = {"pluie-inondation", "inondation", "crues"}
-_SNOW_KEYWORDS = {"neige-verglas", "neige", "verglas"}
-_HEAT_KEYWORDS = {"canicule"}
+# color_id -> (French name, severity). 1 is green: nothing to report.
+COLORS: dict[int, tuple[str, str]] = {
+    2: ("jaune", "minor"),
+    3: ("orange", "severe"),
+    4: ("rouge", "extreme"),
+}
 
 
-def _nearby_department_codes(lat: float, lon: float, radius_km: float) -> set[str]:
-    """Return department codes whose centroid is within radius_km + 80km buffer."""
-    buffer = radius_km + 80.0
-    return {
-        code
-        for code, (dlat, dlon) in DEPARTMENT_CENTROIDS.items()
-        if haversine_km(lat, lon, dlat, dlon) <= buffer
-    }
+def normalize_api_key(value: str | None) -> str:
+    """Remove the spaces and line breaks picked up when pasting the long key."""
+    return "".join((value or "").split())
 
 
-def _color_to_severity(color: str | None) -> str | None:
-    if not color:
-        return None
-    c = color.lower()
-    if c == "rouge":
-        return "extreme"
-    if c == "orange":
-        return "severe"
-    if c == "jaune":
-        return "minor"
-    return None
+def _time(value: Any) -> datetime:
+    parsed = parse_iso8601(value)
+    if parsed is None:
+        raise ValueError("invalid date")
+    return parsed
 
 
-def _map_phenomenon_to_threat(name: str | None) -> str | None:
-    if not name:
-        return None
-    n = name.lower()
-    for kw in _FLOOD_KEYWORDS:
-        if kw in n:
-            return "flood"
-    for kw in _STORM_KEYWORDS:
-        if kw in n:
-            return "storm"
-    for kw in _WIND_KEYWORDS:
-        if kw in n:
-            return "storm"
-    for kw in _SNOW_KEYWORDS:
-        if kw in n:
-            return "storm"
-    for kw in _HEAT_KEYWORDS:
-        if kw in n:
-            return "storm"
-    return None
+def _slots(item: dict[str, Any], period: dict[str, Any]) -> list[tuple[datetime, datetime, int]]:
+    """Return the (begin, end, color) slots of a phenomenon.
+
+    Floods have no slots: their color holds for the whole period.
+    """
+    slots = item.get("timelaps_items") or [{
+        "begin_time": period["begin_validity_time"],
+        "end_time": period["end_validity_time"],
+        "color_id": item["phenomenon_max_color_id"],
+    }]
+    return [(_time(s["begin_time"]), _time(s["end_time"]), int(s["color_id"])) for s in slots]
+
+
+def _alerts_in_force(payload: Any, department: str, now: datetime) -> list[GouvAlert]:
+    """Return the alerts of a department whose time slot includes `now`."""
+    # "J1" is tomorrow's map, but becomes the current one at midnight when no
+    # newer map was published: only the dates matter.
+    periods = [
+        p for p in payload["product"]["periods"]
+        if _time(p["begin_validity_time"]) <= now < _time(p["end_validity_time"])
+    ]
+    if not periods:
+        raise ProviderError("the vigilance map is out of date")
+
+    alerts: dict[str, GouvAlert] = {}
+    for period in periods:
+        domains = [
+            d for d in period["timelaps"]["domain_ids"] if str(d["domain_id"]) == department
+        ]
+        if not domains:
+            raise ProviderError(f"department {department} is not on the vigilance map")
+        for item in (i for d in domains for i in d["phenomenon_items"]):
+            phenomenon_id = str(item["phenomenon_id"])
+            if phenomenon_id not in PHENOMENA:
+                continue
+            name, threat = PHENOMENA[phenomenon_id]
+            for begin, end, color_id in _slots(item, period):
+                if not begin <= now < end or color_id not in COLORS:
+                    continue
+                color, severity = COLORS[color_id]
+                key = f"meteo_france:{department}:{phenomenon_id}"
+                known = alerts.get(key)
+                if known and SEVERITY_RANK[known.severity] >= SEVERITY_RANK[severity]:
+                    continue
+                alerts[key] = GouvAlert(
+                    # No start time: it changes with every published map.
+                    alert_id=f"{key}:{color_id}",
+                    event_key=key,
+                    threat_type=threat,
+                    severity=severity,
+                    title=f"Vigilance {color} {name} ({department})",
+                    message=(
+                        f"Vigilance Meteo-France {color} pour {name} "
+                        f"sur le departement {department}"
+                    ),
+                    source="meteo_france",
+                    starts_at=begin,
+                    expires_at=end,
+                )
+    return list(alerts.values())
 
 
 class MeteoFranceProvider(AlertProvider):
-    """Public Meteo France vigilance JSON feed."""
+    """Vigilance map of the official Meteo-France API."""
 
     source_name = "meteo_france"
 
-    def __init__(self, session: Any) -> None:
+    def __init__(
+        self,
+        session: Any,
+        api_key: str | None,
+        department_resolver: DepartmentResolver,
+        utcnow: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    ) -> None:
         self._session = session
+        self._api_key = normalize_api_key(api_key)
+        self._resolver = department_resolver
+        self._utcnow = utcnow
+        self._payload: Any = None
+        self._rejected_at: datetime | None = None
+
+    @property
+    def department(self) -> str | None:
+        return self._resolver.department
 
     async def async_fetch_alerts(
-        self, lat: float, lon: float, radius_km: float
+        self, lat: float | None, lon: float | None
     ) -> list[GouvAlert]:
+        if not self._api_key:
+            raise ApiKeyMissingError("no Meteo-France API key in the options")
+        department = await self._resolver.async_resolve(lat, lon)
+        payload = await self._async_get_map()
+        try:
+            return _alerts_in_force(payload, department, self._utcnow())
+        except (LookupError, TypeError, ValueError, AttributeError):
+            raise ProviderError("Meteo-France: unexpected answer format") from None
+
+    def _is_recent(self, moment: datetime | None) -> bool:
+        if moment is None:
+            return False
+        age = self._utcnow() - moment
+        # A negative age means the clock was set back: do not trust it.
+        return timedelta(0) <= age < MIN_FETCH_INTERVAL - FETCH_MARGIN
+
+    async def _async_get_map(self) -> Any:
+        """Return the current map, downloaded at most once every 5 minutes."""
+        if self._is_recent(self.last_contact):
+            return self._payload
+        if self._is_recent(self._rejected_at):
+            raise ApiKeyRejectedError("Meteo-France refused the API key")
+
+        started_at = self._utcnow()
+        # Only exception types and HTTP codes are reported: aiohttp errors may
+        # carry the request headers, hence the key.
         try:
             async with self._session.get(
                 METEO_FRANCE_URL,
+                headers={"apikey": self._api_key, "User-Agent": USER_AGENT},
                 timeout=aiohttp.ClientTimeout(total=HTTP_TIMEOUT_SECONDS),
             ) as resp:
+                if resp.status in (401, 403):
+                    self._rejected_at = started_at
+                    raise ApiKeyRejectedError("Meteo-France refused the API key")
                 if resp.status != 200:
-                    _LOGGER.debug("Meteo France HTTP %s", resp.status)
-                    return []
-                payload: dict[str, Any] = await resp.json()
-        except (aiohttp.ClientError, TimeoutError, OSError) as err:
-            _LOGGER.debug("Meteo France fetch failed: %s", err)
-            return []
-
-        nearby = _nearby_department_codes(lat, lon, radius_km)
-        alerts: list[GouvAlert] = []
-        periods = payload.get("product", {}).get("periods", []) or []
-        for period in periods:
-            starts = parse_iso8601(period.get("begin_validity_time")) or datetime.now(timezone.utc)
-            expires = parse_iso8601(period.get("end_validity_time"))
-            starts_iso = starts.isoformat()
-            domain_ids = (period.get("timelaps") or {}).get("domain_ids", []) or []
-            for dom in domain_ids:
-                dep = str(dom.get("domain_id") or "")
-                if dep not in nearby:
-                    continue
-                dep_lat, dep_lon = DEPARTMENT_CENTROIDS[dep]
-                for phen in dom.get("phenomenon_items", []) or []:
-                    name = phen.get("phenomenon_name")
-                    color = phen.get("phenomenon_max_color_name")
-                    threat = _map_phenomenon_to_threat(name)
-                    severity = _color_to_severity(color)
-                    if threat is None or severity is None:
-                        continue
-                    alerts.append(
-                        GouvAlert(
-                            alert_id=f"meteo_france:{dep}:{name}:{starts_iso}",
-                            threat_type=threat,
-                            severity=severity,
-                            title=f"Vigilance {color} {name} ({dep})",
-                            message=f"Vigilance Meteo France {color} pour {name} sur le departement {dep}",
-                            source="meteo_france",
-                            zone_lat=dep_lat,
-                            zone_lon=dep_lon,
-                            starts_at=starts,
-                            expires_at=expires,
-                        )
-                    )
-        return alerts
+                    raise ProviderError(f"Meteo-France: HTTP {resp.status}")
+                payload = await resp.json(content_type=None)
+        except (aiohttp.ClientError, TimeoutError, OSError, ValueError) as err:
+            raise ProviderError(f"Meteo-France: {type(err).__name__}") from None
+        self._payload = payload
+        self.last_contact = started_at
+        return payload
