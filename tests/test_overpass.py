@@ -89,6 +89,9 @@ def test_default_tags_are_queried() -> None:
         '["leisure"="park"]', '["leisure"="pitch"]',
     ):
         assert f"nwr{part}(" in query
+    # Would also return closed stations, tracks and stops.
+    assert '["railway"="station"]' in query
+    assert '"station"="subway"' not in query
 
 @pytest.mark.asyncio
 async def test_fetch_shelters_success() -> None:
@@ -134,6 +137,7 @@ def test_parse_element_no_name() -> None:
 # --- v0.7.0: only places that can really shelter ----------------------------
 
 STATION = {"railway": "station"}
+METRO = STATION | {"station": "subway"}
 BUNKER = {"building": "bunker"}
 PARKING = {"amenity": "parking", "parking": "underground"}
 PITCH = {"leisure": "pitch"}
@@ -147,13 +151,21 @@ PITCH = {"leisure": "pitch"}
     (STATION | {"layer": "-2"}, None),
     (STATION | {"tunnel": "yes"}, "subway"),
     (STATION | {"tunnel": "yes", "layer": "1"}, None),
-    ({"station": "subway", "layer": "abc"}, "subway"),
-    ({"station": "subway"}, "subway"),
-    ({"station": "subway", "layer": "1"}, None),
-    ({"station": "subway", "location": "overground"}, None),
-    ({"station": "subway", "location": "elevated"}, None),
-    ({"station": "subway", "location": "surface"}, None),
-    ({"station": "subway", "bridge": "yes"}, None),
+    (METRO | {"layer": "abc"}, "subway"),
+    (METRO | {"layer": "1"}, None),
+    (METRO | {"location": "overground"}, None),
+    (METRO | {"location": "elevated"}, None),
+    (METRO | {"location": "surface"}, None),
+    (METRO | {"bridge": "yes"}, None),
+    # Not a station, or no longer.
+    ({"station": "subway"}, None),
+    ({"station": "subway", "railway": "abandoned"}, None),
+    ({"station": "subway", "railway": "stop"}, None),
+    ({"railway": "subway", "tunnel": "yes"}, None),
+    ({"station": "subway", "disused:railway": "station"}, None),
+    (METRO | {"construction": "yes"}, None),
+    (METRO | {"proposed": "yes"}, None),
+    (METRO | {"old_name": "Exemple", "was:railway": "halt"}, "subway"),
     (STATION | {"layer": "-1;0"}, None),
     (STATION | {"layer": "abc"}, None),
     ({"amenity": "shelter"}, None),
@@ -213,6 +225,37 @@ PITCH = {"leisure": "pitch"}
 ])
 def test_classify(tags, expected) -> None:
     assert classify(tags) == expected
+
+
+PLACES = [
+    {"railway": "station", "station": "subway"}, {"building": "bunker"},
+    {"amenity": "parking", "parking": "underground"}, {"amenity": "hospital"},
+    {"amenity": "school"}, {"amenity": "police"}, {"amenity": "place_of_worship"},
+    {"amenity": "townhall"}, {"building": "government"}, {"leisure": "sports_centre"},
+    {"amenity": "shelter", "shelter_type": "basic_hut"}, {"leisure": "park"}, {"leisure": "pitch"},
+]
+
+
+@pytest.mark.parametrize("place", PLACES)
+def test_closed_and_unfinished_places_are_refused(place) -> None:
+    assert classify(place) is not None
+    for tags in (
+        {"construction": "yes"}, {"building": "construction"}, {"proposed": "yes"},
+        {"disused:amenity": "school"}, {"abandoned:railway": "station"},
+        {"construction:building": "yes"}, {"proposed:leisure": "park"},
+        {"demolished:building": "yes"}, {"razed:military": "bunker"}, {"ruins:building": "yes"},
+        {"disused:station": "subway"}, {"disused:parking": "underground"},
+    ):
+        assert classify(place | tags) is None, tags
+
+
+@pytest.mark.parametrize("tags", [
+    {"disused:shop": "bakery"}, {"abandoned:highway": "path"}, {"construction": "no"},
+    {"proposed": "no"}, {"was:amenity": "cinema"}, {"old_name": "Exemple"},
+    {"disused:amenity_note": "x"}, {"disused": "no"},
+])
+def test_the_past_of_something_else_does_not_refuse(tags) -> None:
+    assert classify({"amenity": "school"} | tags) == "school"
 
 
 def _bounds(height_m: float, width_m: float) -> dict[str, float]:
@@ -290,6 +333,11 @@ async def test_default_tags_drop_unusable_places() -> None:
 
 async def test_custom_tags_keep_everything() -> None:
     assert await _fetch(["amenity=pharmacy"]) == ["shelter", "shelter", "open_space", "shelter"]
+
+
+def test_a_custom_station_that_is_not_one_is_a_plain_shelter() -> None:
+    element = {"type": "node", "id": 1, "lat": 48.85, "lon": 2.35, "tags": {"station": "subway"}}
+    assert _parse_element(element, custom_tags=True)["shelter_type"] == "shelter"
 
 
 # --- v0.6.6: error pages must never be mistaken for "no shelters" -----------

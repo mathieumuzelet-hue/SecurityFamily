@@ -24,6 +24,12 @@ SHELTER_BUNKER_TYPES = (
     "personnel_shelter", "bomb_shelter", "civil_defence", "civil_defense",
 )
 
+# "disused:railway=station": what is written there no longer, or not yet, exists.
+_NOT_IN_USE = re.compile(
+    "(disused|abandoned|construction|proposed|demolished|razed|ruins)"
+    ":(amenity|railway|station|building|military|leisure|parking)(:|$)"
+)
+
 
 def build_overpass_query(lat: float, lon: float, radius: int, tags: list[str]) -> str:
     union_parts = []
@@ -88,7 +94,9 @@ def classify(tags: dict[str, str]) -> str | None:
     if (
         any(tags.get(key) == "yes" for key in ("ruins", "abandoned", "disused"))
         or tags.get("historic") == "ruins"
-        or tags.get("building") == "ruins"
+        or tags.get("building") in ("ruins", "construction")
+        or any(tags.get(key) == "yes" for key in ("construction", "proposed"))
+        or any(_NOT_IN_USE.match(key) for key in tags)
     ):
         return None
 
@@ -99,9 +107,8 @@ def classify(tags: dict[str, str]) -> str | None:
     # The order matters for places with several tags: the most solid first.
     if building == "bunker" or tags.get("military") == "bunker":
         return "bunker" if _is_shelter_bunker(tags) else None
-    if (
-        tags.get("railway") == "station" or tags.get("station") == "subway"
-    ) and _is_underground_station(tags):
+    # "station=subway" alone is also found on closed stations and on stops.
+    if tags.get("railway") == "station" and _is_underground_station(tags):
         return "subway"
     if (
         amenity == "parking"

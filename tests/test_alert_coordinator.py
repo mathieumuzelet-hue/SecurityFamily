@@ -599,3 +599,12 @@ def test_nothing_is_stored_once_safe() -> None:
     ac.confirm_safe("person.a")
     ac.store_place(ac.alert_id, "person.a", _place("bunker"), (48.85, 2.35), [])
     assert ac.found_place("person.a") is None
+
+
+async def test_a_park_is_no_refuge_from_a_flood() -> None:
+    ac = _coordinator([_place("open_space", 100)])
+    ac.trigger("flood")
+    assert await _recommended(ac) is None
+    ac = _coordinator([_place("open_space", 100), _place("civic", 2600)])
+    ac.trigger("flood")
+    assert await _recommended(ac) == "civic"

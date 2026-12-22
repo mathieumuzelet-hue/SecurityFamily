@@ -100,7 +100,7 @@ THREAT_SHELTER_SCORES: dict[str, dict[str, int]] = {
     "earthquake": {"open_space": 10, "sports": 7, "shelter": 5, "school": 4, "subway": 2, "bunker": 2, "civic": 3, "worship": 3, "hospital": 4, "government": 3, "police": 3, "underground_parking": 1},
     "attack": {"bunker": 10, "subway": 9, "police": 9, "civic": 7, "worship": 6, "school": 5, "hospital": 4, "government": 6, "shelter": 3, "sports": 2, "open_space": 1, "underground_parking": 7},
     "armed_conflict": {"bunker": 10, "subway": 10, "police": 6, "civic": 6, "school": 5, "hospital": 4, "government": 5, "worship": 4, "shelter": 3, "sports": 2, "open_space": 1, "underground_parking": 9},
-    "flood": {"civic": 8, "school": 7, "worship": 6, "sports": 5, "hospital": 7, "government": 7, "police": 5, "shelter": 4, "open_space": 3, "subway": 1, "bunker": 1, "underground_parking": 0},
+    "flood": {"civic": 8, "school": 7, "worship": 6, "sports": 5, "hospital": 7, "government": 7, "police": 5, "shelter": 4, "open_space": 1, "subway": 1, "bunker": 1, "underground_parking": 0},
     "nuclear_chemical": {"bunker": 10, "subway": 8, "civic": 4, "government": 4, "police": 3, "hospital": 3, "school": 3, "worship": 2, "shelter": 1, "sports": 1, "open_space": 0, "underground_parking": 8},
 }
 
@@ -119,7 +119,6 @@ DEFAULT_OSM_TAGS = [
     "building=bunker",
     "military=bunker",
     "railway=station",
-    "station=subway",
     "amenity=parking&parking=underground",
     "amenity=hospital",
     "building=hospital",

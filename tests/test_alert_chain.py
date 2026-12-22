@@ -618,7 +618,7 @@ async def test_the_previous_place_disappears_while_routes_are_awaited(
 
     assert ha.states.get(NEAREST).state == "bunker"
     with patch.object(data["routing_service"], "async_get_routes_batch", _routes):
-        data["dispatcher"].trigger("flood")
+        data["dispatcher"].trigger("earthquake")
         assert ha.states.get(NEAREST).state == "unknown"
         answer.set()
         await ha.async_block_till_done()
