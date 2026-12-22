@@ -287,7 +287,8 @@ function createShelterIcon(L, shelterType, isRecommended) {
   });
 }
 
-class ShelterMapCard extends HTMLElement {
+// Created late, see _register().
+const _createCardClass = (Base) => class ShelterMapCard extends Base {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
@@ -744,11 +745,12 @@ class ShelterMapCard extends HTMLElement {
   }
 
   getCardSize() { return 5; }
-}
+};
 
-// The file may be loaded twice, at two addresses, after an update.
-if (!customElements.get("shelter-map-card")) {
-  customElements.define("shelter-map-card", ShelterMapCard);
+function _define() {
+  // The file may be loaded twice, at two addresses, after an update.
+  if (window.customElements.get("shelter-map-card")) return;
+  window.customElements.define("shelter-map-card", _createCardClass(window.HTMLElement));
 
   window.customCards = window.customCards || [];
   window.customCards.push({
@@ -763,4 +765,23 @@ if (!customElements.get("shelter-map-card")) {
     "background:#3182ce;color:white;font-weight:bold;padding:2px 6px;border-radius:3px 0 0 3px",
     "background:#e2e8f0;padding:2px 6px;border-radius:0 3px 3px 0"
   );
+}
+
+// While it starts, the frontend of Home Assistant replaces
+// window.customElements and window.HTMLElement (scoped registry polyfill). A
+// card defined before that is lost, so wait for <home-assistant>, defined
+// afterwards. The polyfill also defines it in the first registry: waiting on
+// either works. Other pages have nothing to wait for.
+function _register() {
+  if (document.querySelector("home-assistant")) {
+    window.customElements.whenDefined("home-assistant").then(_define);
+  } else {
+    _define();
+  }
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", _register, { once: true });
+} else {
+  _register();
 }

@@ -20,6 +20,8 @@ Version 0.6.9. The map background works again: CARTO now asks for a key.
 - The map keeps its position when its page is left and opened again.
 
 ### Fixed
+- The map card was often missing ("Custom element doesn't exist:
+  shelter-map-card"), when it loaded before the frontend of Home Assistant.
 - Browsers could keep the card of the previous version after an update.
 - The browser console shows the real version of the card.
 

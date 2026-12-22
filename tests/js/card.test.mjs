@@ -42,7 +42,7 @@ class FakeElement {
 }
 
 /** Load the card in a new fake page. */
-function page() {
+function page(prepare = () => {}) {
   const p = { maps: [], layers: [], popups: [], icons: [], fits: [], logs: [], defined: {} };
   const L = {
     map() {
@@ -84,14 +84,25 @@ function page() {
     },
     polyline: () => ({ addTo: () => ({}) }),
   };
-  p.window = { L };
-  p.document = { createElement: () => new FakeElement(), head: new FakeElement() };
-  p.customElements = { get: (n) => p.defined[n], define: (n, c) => { p.defined[n] = c; } };
+  p.registry = (defined) => ({
+    get: (n) => defined[n],
+    define: (n, c) => { defined[n] = c; (waiting[n] ?? []).forEach((resolve) => resolve()); },
+    whenDefined: (n) => new Promise((resolve) => { (waiting[n] ??= []).push(resolve); }),
+  });
+  const waiting = {}; // shared: the polyfill also defines in the native registry
+  p.window = { L, HTMLElement: FakeElement, customElements: p.registry(p.defined) };
+  p.document = Object.assign(new Emitter(), {
+    readyState: "complete", inHomeAssistant: false,
+    createElement: () => new FakeElement(), head: new FakeElement(),
+    querySelector: (n) => (n === "home-assistant" && p.document.inHomeAssistant ? {} : null),
+    addEventListener: (n, h) => p.document.on(n, h),
+  });
   p.console = { info: (...a) => p.logs.push(a.join(" ")), error: () => {} };
   p.load = () => new Function(
-    "window", "document", "customElements", "HTMLElement", "console",
+    "window", "document", "console",
     `"use strict";${source}; return { CARD_VERSION, IGN_SOURCE };`,
-  )(p.window, p.document, p.customElements, FakeElement, p.console);
+  )(p.window, p.document, p.console);
+  prepare(p);
   Object.assign(p, p.load());
   return p;
 }
@@ -377,6 +388,40 @@ test("names and states are never taken for HTML", async () => {
   for (const html of [...popups, ...icons]) assert.doesNotMatch(html, /<img|onerror="|function/);
   assert.ok(popups.some((html) => html.includes("&#60;img")));
   assert.ok(icons.some((html) => html.includes("&#60;")));
+});
+
+// --- registration ---------------------------------------------------------------------------
+
+test("in Home Assistant, the card waits for the final registry", async () => {
+  // Its frontend replaces window.customElements and window.HTMLElement while
+  // it starts, sometimes after this script has run.
+  const p = page((q) => { q.document.inHomeAssistant = true; });
+  p.load(); // twice, as after an update
+  await settle();
+  assert.deepEqual(p.defined, {});
+  assert.equal(p.logs.length, 0);
+
+  const final = {};
+  class PatchedElement extends FakeElement {}
+  p.window.customElements = p.registry(final);
+  p.window.HTMLElement = PatchedElement;
+  p.window.customElements.define("home-assistant", class {});
+  await settle();
+  assert.deepEqual(p.defined, {});
+  assert.ok(final["shelter-map-card"].prototype instanceof PatchedElement);
+  assert.equal(p.window.customCards.length, 1);
+  assert.equal(p.logs.length, 1);
+});
+
+test("a page still loading is read to its end before deciding", async () => {
+  for (const inHomeAssistant of [true, false]) {
+    const p = page((q) => { q.document.readyState = "loading"; });
+    assert.deepEqual(p.defined, {});
+    p.document.inHomeAssistant = inHomeAssistant;
+    p.document.fire("DOMContentLoaded");
+    await settle();
+    assert.equal("shelter-map-card" in p.defined, !inHomeAssistant);
+  }
 });
 
 // --- version --------------------------------------------------------------------------------
