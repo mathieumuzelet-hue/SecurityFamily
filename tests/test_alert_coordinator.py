@@ -557,21 +557,35 @@ async def test_a_routing_error_leaves_straight_lines_and_no_position_in_the_log(
 
 
 def test_the_place_found_belongs_to_one_alert() -> None:
-    ac, place = _coordinator([]), _place("bunker")
-    ac.store_place(None, "person.a", place)  # no alert
-    assert ac.found_place("person.a") is None
+    ac = _coordinator([])
+    found = (_place("bunker"), (48.85, 2.35), [])
+
+    def stored(person: str = "person.a") -> dict | None:
+        result = ac.found_place(person)
+        return result and result.place
+
+    ac.store_place(None, "person.a", *found)  # no alert
+    assert stored() is None
     ac.trigger("storm")
     first = ac.alert_id
-    ac.store_place(first, "person.a", place)
-    assert ac.found_place("person.a") == place
-    assert ac.found_place("person.b") is None
+    ac.store_place(first, "person.a", *found)
+    assert stored() == found[0]
+    assert stored("person.b") is None
     ac.trigger("storm")
-    assert ac.found_place("person.a") is None
-    ac.store_place(first, "person.a", place)  # too late
-    assert ac.found_place("person.a") is None
-    ac.store_place(ac.alert_id, "person.a", place)
-    ac.store_place(ac.alert_id, "person.a", None)
-    assert ac.found_place("person.a") is None
-    ac.store_place(ac.alert_id, "person.a", place)
+    assert stored() is None
+    ac.store_place(first, "person.a", *found)  # too late
+    assert stored() is None
+    ac.store_place(ac.alert_id, "person.a", *found)
+    ac.store_place(ac.alert_id, "person.a", None, *found[1:])
+    assert stored() is None
+    ac.store_place(ac.alert_id, "person.a", *found)
     ac.cancel()
+    assert stored() is None
+
+
+def test_nothing_is_stored_once_safe() -> None:
+    ac = _coordinator([])
+    ac.trigger("storm")
+    ac.confirm_safe("person.a")
+    ac.store_place(ac.alert_id, "person.a", _place("bunker"), (48.85, 2.35), [])
     assert ac.found_place("person.a") is None

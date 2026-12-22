@@ -663,7 +663,7 @@ async def test_same_place_after_a_move_before_the_reminder(
     await start()
     await press(ha, "trigger_alert")
     assert_same_place(ha, phones, "sud")
-    ha.states.async_set(ALICE, "not_home", north(2000))
+    await move(ha, north(2000))
     await advance(ha, freezer, 4)
     assert_same_place(ha, phones, "sud")  # like the phone, until the reminder
     await advance(ha, freezer, 1.1)
@@ -807,6 +807,111 @@ async def test_the_star_moves_to_the_new_town(ha, phones, start, overpass, freez
     assert await ha.config_entries.async_unload(entry.entry_id)
     await advance(ha, freezer, 1)
     assert ha.states.get(NEAREST).state == "unavailable"
+
+
+def shown(hass) -> list[str]:
+    return [
+        hass.states.get(f"sensor.alice_shelter_{key}").state
+        for key in ("nearest", "distance", "eta")
+    ]
+
+
+@pytest.mark.parametrize("reminders", [0, 1])
+async def test_the_map_follows_a_move_after_the_last_reminder(
+    ha, phones, start, overpass, freezer, reminders,
+) -> None:
+    overpass.return_value = [spot("sud", 0), spot("nord", 2000)]
+    await start(max_re_notifications=reminders)
+    await press(ha, "trigger_alert")
+    await advance(ha, freezer, 5.1)
+    assert len(phones.of("alice")) == 1 + reminders
+    assert shown(ha) == ["sud", "0", "0.0"]
+    await move(ha, north(50))
+    await advance(ha, freezer, 1)
+    assert shown(ha) == ["sud", "0", "0.0"]
+    await move(ha, north(1916))
+    assert shown(ha)[0] == "sud"  # not at every step of a moving phone
+    await advance(ha, freezer, 1)
+    assert shown(ha) == ["nord", "84", "1.0"]
+    await move(ha, HOME)
+    await advance(ha, freezer, 1)
+    assert shown(ha) == ["sud", "0", "0.0"]
+    assert len(phones.of("alice")) == 1 + reminders
+
+
+async def test_the_map_follows_someone_safe_who_had_moved(ha, phones, start, overpass, freezer) -> None:
+    overpass.return_value = [spot("sud", 0), spot("nord", 2000)]
+    await start()
+    await press(ha, "trigger_alert")
+    await move(ha, north(2000))
+    await advance(ha, freezer, 1)
+    assert shown(ha)[0] == "sud"  # a reminder will tell the phone
+    await service(ha, "confirm_safe", person=ALICE)
+    await advance(ha, freezer, 1)
+    assert shown(ha)[0] == "nord"
+    assert len(phones.of("alice")) == 1
+
+
+@pytest.mark.parametrize(("reminders", "expected"), [(0, "nouveau"), (1, "sud")])
+async def test_a_new_list_during_an_alert(ha, phones, start, overpass, reminders, expected) -> None:
+    overpass.return_value = [spot("sud", 200)]
+    entry = await start(max_re_notifications=reminders)
+    await press(ha, "trigger_alert")
+    ha.data[DOMAIN][entry.entry_id]["coordinator"].async_set_updated_data([spot("nouveau", 0)])
+    await ha.async_block_till_done()
+    assert shown(ha)[0] == expected
+    assert len(phones.of("alice")) == 1
+
+
+async def test_a_new_list_does_not_remove_the_place_of_someone_no_longer_located(
+    ha, phones, start, overpass,
+) -> None:
+    overpass.return_value = [spot("sud", 200)]
+    entry = await start(max_re_notifications=0)
+    await press(ha, "trigger_alert")
+    ha.states.async_set(ALICE, "unknown")
+    ha.data[DOMAIN][entry.entry_id]["coordinator"].async_set_updated_data([spot("nouveau", 0)])
+    await ha.async_block_till_done()
+    assert shown(ha)[0] == "sud"
+
+
+async def test_nothing_is_stored_for_someone_safe_during_the_search(
+    ha, phones, start, overpass, freezer,
+) -> None:
+    overpass.return_value = [spot("sud", 0), spot("nord", 2000)]
+    entry = await start()
+    await press(ha, "trigger_alert")
+    data = ha.data[DOMAIN][entry.entry_id]
+    first = data["alert_coordinator"].found_place(ALICE)
+    await move(ha, north(2000))
+    answer, asked = asyncio.Event(), asyncio.Event()
+
+    async def _routes(lat, lon, candidates, urgent=False):
+        asked.set()
+        await answer.wait()
+        return {c["id"]: RouteResult(100, 60, "osrm") for c in candidates}
+
+    with patch.object(data["routing_service"], "async_get_routes_batch", _routes):
+        freezer.tick(timedelta(minutes=5.1))
+        async_fire_time_changed(ha, dt_util.utcnow())
+        await asked.wait()
+        data["dispatcher"].confirm_safe(ALICE)
+        answer.set()
+        await ha.async_block_till_done()
+    assert first is not None
+    assert data["alert_coordinator"].found_place(ALICE) is first
+    assert len(phones.of("alice")) == 1
+
+
+async def test_a_move_during_an_alert_without_any_place(ha, phones, start, overpass, freezer) -> None:
+    overpass.return_value = [spot("cave", 0, "bunker"), spot("nord", 90_000, "school")]
+    await start()
+    await service(ha, "trigger_alert", threat_type="flood")
+    assert shown(ha) == ["unknown"] * 3
+    await move(ha, north(90_000))
+    await advance(ha, freezer, 1)
+    assert shown(ha)[0] == "nord"
+    assert len(phones.of("alice")) == 1
 
 
 async def test_a_failed_search_does_not_keep_the_previous_place(ha, phones, start, caplog) -> None:

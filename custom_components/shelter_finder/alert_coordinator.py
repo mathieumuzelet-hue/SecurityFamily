@@ -6,6 +6,7 @@ import asyncio
 import logging
 import math
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
@@ -25,6 +26,15 @@ _LOGGER = logging.getLogger(__name__)
 # Beyond this, an alert uses straight-line distances. Less than
 # SHELTER_LOOKUP_TIMEOUT_S, which covers the whole search.
 ROUTING_TIMEOUT_S = 2.5
+
+
+@dataclass(frozen=True, eq=False)
+class FoundPlace:
+    """The place a person was told about, and what it was chosen from."""
+
+    place: dict[str, Any]
+    position: tuple[float, float] | None
+    shelters: list[dict[str, Any]] | None
 
 
 class AlertCoordinator:
@@ -59,7 +69,7 @@ class AlertCoordinator:
         self._notification_counts: dict[str, int] = {}
         self._is_drill: bool = False
         # The place last found for each person, for the active alert.
-        self._places: dict[str, dict[str, Any]] = {}
+        self._places: dict[str, FoundPlace] = {}
 
     @property
     def is_active(self) -> bool:
@@ -139,17 +149,29 @@ class AlertCoordinator:
             self._persons_safe.append(person_entity_id)
 
     def store_place(
-        self, alert_id: str | None, person_entity_id: str, place: dict[str, Any] | None,
+        self,
+        alert_id: str | None,
+        person_entity_id: str,
+        place: dict[str, Any] | None,
+        position: tuple[float, float] | None,
+        shelters: list[dict[str, Any]] | None,
     ) -> None:
-        """Keep the place a person was told about, unless the alert is another one."""
-        if not self._is_active or alert_id != self._alert_id:
+        """Keep the place a person is told about in this alert.
+
+        Not for an older alert, nor for someone safe: they are told nothing.
+        """
+        if (
+            not self._is_active
+            or alert_id != self._alert_id
+            or person_entity_id in self._persons_safe
+        ):
             return
         if place is None:
             self._places.pop(person_entity_id, None)
         else:
-            self._places[person_entity_id] = place
+            self._places[person_entity_id] = FoundPlace(place, position, shelters)
 
-    def found_place(self, person_entity_id: str) -> dict[str, Any] | None:
+    def found_place(self, person_entity_id: str) -> FoundPlace | None:
         """Return the place this person was last told about in the active alert."""
         return self._places.get(person_entity_id)
 

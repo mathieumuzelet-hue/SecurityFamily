@@ -15,7 +15,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .alert_coordinator import AlertCoordinator
+from .alert_coordinator import AlertCoordinator, FoundPlace
 from .const import CONF_PERSONS, DOMAIN, MOVED_M
 from .coordinator import ShelterUpdateCoordinator
 from .routing import haversine_distance
@@ -48,12 +48,15 @@ class _RoutingBackedSensorMixin:
     """The recommended shelter, shared by the nearest/distance/ETA sensors.
 
     During an alert, the place the phones were told about, if there is one.
+    After the last reminder, only until the person moves or the list changes.
     """
 
     _cached_shelter: dict[str, Any] | None = None
     # The list, the alert and the threats of the last search; None when the
     # place comes from the phones.
     _computed_from: tuple[Any, ...] | None = None
+    # Told to the phones, but since replaced here by a search.
+    _replaced: FoundPlace | None = None
     _searched_at: tuple[float, float] | None = None
     _refresh_task: asyncio.Task[None] | None = None
     _unsub_move: Callable[[], None] | None = None
@@ -73,12 +76,32 @@ class _RoutingBackedSensorMixin:
         return basis is not None and basis[0] is current[0] and basis[1:] == current[1:]
 
     def _use_found_place(self) -> bool:
-        """Take the place the phones were told about, if any."""
-        place = self._alert_coordinator.found_place(self._person_id)
-        if place is None:
+        """Take the place the phones were told about, if it still counts."""
+        found = self._alert_coordinator.found_place(self._person_id)
+        if found is None or found is self._replaced:
             return False
-        self._cached_shelter, self._computed_from = place, None
+        if (
+            found.shelters is not self.coordinator.data
+            and self._may_replace()
+            # Else the search would find nothing, and lose this place.
+            and self._alert_coordinator.position_of(self._person_id) is not None
+        ):
+            self._replace_found_place()
+            return False
+        self._cached_shelter, self._computed_from = found.place, None
+        self._searched_at = found.position
         return True
+
+    def _may_replace(self) -> bool:
+        """Return True if no notification will come with a newer place."""
+        return not self._alert_coordinator.should_re_notify(self._person_id)
+
+    def _replace_found_place(self) -> None:
+        """Search from now on, and keep showing the place meanwhile."""
+        found = self._alert_coordinator.found_place(self._person_id)
+        if found is not None and found is not self._replaced:
+            self._replaced = found
+            self._computed_from = (None, *self._basis()[1:])
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -97,6 +120,7 @@ class _RoutingBackedSensorMixin:
         if self._use_found_place():
             self._cancel_refresh()
             self.async_write_ha_state()
+            self._check_move()  # maybe before the last reminder or being safe
         elif self._is_current(self._computed_from):
             self.async_write_ha_state()
         else:
@@ -104,7 +128,10 @@ class _RoutingBackedSensorMixin:
 
     def _has_moved(self) -> bool:
         position = self._alert_coordinator.position_of(self._person_id)
-        if position is None or self._alert_coordinator.found_place(self._person_id):
+        if position is None:
+            return False
+        found = self._alert_coordinator.found_place(self._person_id)
+        if found is not None and found is not self._replaced and not self._may_replace():
             return False
         return (
             self._searched_at is None
@@ -113,9 +140,13 @@ class _RoutingBackedSensorMixin:
 
     @callback
     def _person_changed(self, _event: Event) -> None:
+        self._check_move()
+
+    def _check_move(self) -> None:
         if self._unsub_move is not None or not self._has_moved():
             return
         if self._searched_at is None:  # located at last: no need to wait
+            self._replace_found_place()
             self._start_refresh()
         else:
             self._unsub_move = async_call_later(self.hass, MOVE_DELAY_S, self._after_move)
@@ -124,6 +155,7 @@ class _RoutingBackedSensorMixin:
     def _after_move(self, _now: datetime) -> None:
         self._unsub_move = None
         if self._has_moved():  # not if already searched, or back
+            self._replace_found_place()
             self._start_refresh()
 
     def _start_refresh(self) -> None:
