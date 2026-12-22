@@ -169,7 +169,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data.setdefault(DOMAIN, {})
     await _register_frontend(hass)
 
+    # Before listening: this change must not cause a reload.
     _correct_public_osrm_url(hass, entry)
+    # Before reading the options: any later change, even while the setup is
+    # still running, reloads the entry once the setup is over.
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     config = {**entry.data, **entry.options}
     persons = config.get(CONF_PERSONS, [])
     search_radius = config.get(CONF_SEARCH_RADIUS, DEFAULT_RADIUS)
@@ -289,7 +293,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if provider_manager is not None:
         await provider_manager.async_start()
-    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
 
     # Onboarding notification
     shelter_count = len(coordinator.data) if coordinator.data else 0

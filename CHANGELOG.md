@@ -28,6 +28,8 @@ language. Nothing has to be done: the saved settings are kept as they are.
 - The route server shown is the one really used, whatever mode was saved.
 
 ### Fixed
+- Options saved while the integration is starting are applied. They were saved
+  but ignored until the next restart.
 - Saving the options no longer drops the settings that the forms do not show.
 - Changing between walking and driving stores the matching public route server at
   once. A personal server is never replaced by this change.

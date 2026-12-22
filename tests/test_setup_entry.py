@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import MockConfigEntry, mock_component
 
@@ -154,3 +157,59 @@ async def test_red_vigilance_reaches_the_entities(ha, freezer) -> None:
     assert problem.state == "off"
     assert problem.attributes["department"] == "75"
     assert "not-a-real-key" not in str([s.as_dict() for s in ha.states.async_all()])
+
+
+# --- options saved while the setup is running ----------------------------------
+
+@pytest.fixture
+def slow_setup(ha):
+    """Hold the setups until `gate` is set; `count` tells how many started."""
+    slow = SimpleNamespace(gate=asyncio.Event(), started=asyncio.Event(), count=0)
+    forward = ha.config_entries.async_forward_entry_setups
+
+    async def _forward(*args):
+        slow.count += 1
+        slow.started.set()
+        await slow.gate.wait()
+        await forward(*args)
+
+    with patch.object(ha.config_entries, "async_forward_entry_setups", _forward):
+        yield slow
+
+
+async def test_options_saved_during_the_setup_are_applied(ha, slow_setup) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_PERSONS: []}, options={
+        # Corrected by the setup itself: must not cause a reload.
+        CONF_OSRM_URL: OSRM_PUBLIC_URLS["driving"],
+    })
+    entry.add_to_hass(ha)
+    task = ha.async_create_task(ha.config_entries.async_setup(entry.entry_id))
+    await slow_setup.started.wait()
+    ha.config_entries.async_update_entry(
+        entry, options={**entry.options, "provider_meteo_france": True},
+    )
+    slow_setup.gate.set()
+    await task
+    await ha.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert ha.data[DOMAIN][entry.entry_id]["alert_provider_manager"] is not None
+    assert slow_setup.count == 2
+    assert len(entry.update_listeners) == 1
+
+
+async def test_the_address_correction_does_not_reload(ha, slow_setup) -> None:
+    slow_setup.gate.set()
+    entry = await setup(ha, {CONF_OSRM_URL: OSRM_PUBLIC_URLS["driving"]})
+    assert entry.options[CONF_OSRM_URL] == OSRM_PUBLIC_URLS["walking"]
+    assert slow_setup.count == 1
+
+
+async def test_a_failed_setup_leaves_no_listener(ha) -> None:
+    with patch(f"{PKG}.ShelterCache", side_effect=ConfigEntryNotReady):
+        entry = await setup(ha)
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    assert not entry.update_listeners
+    await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+    assert len(entry.update_listeners) == 1
