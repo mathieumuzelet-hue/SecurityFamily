@@ -2,6 +2,50 @@
 
 All notable changes to Shelter Finder are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.6.6] — Unreleased
+
+Reliable alerts. **Automatic alerts did not work in versions 0.6.0 to 0.6.5**:
+the Météo-France feed they polled does not exist any more (404), Géorisques does
+not publish alerts, and a 10 km filter around the department centre excluded
+almost every home. None of this was visible.
+
+**Action required:** create a free Météo-France API key and enter it in the
+options (see the README). Without it, no automatic alert is received.
+
+### Added
+- Options for the Météo-France API key and the department (optional).
+- `binary_sensor.alert_source_problem`, with the last success and last error.
+- Repair issues: after 3 failures in a row, at once for a missing or refused
+  key, and during the 30 days before the key expires.
+
+### Changed
+- Météo-France: official `DPVigilance` API. Only warnings in force now trigger,
+  never tomorrow's. The map is downloaded at most every 5 minutes.
+- Alerts are matched on the department of `zone.home`, found with
+  geo.api.gouv.fr (the home position is sent to it) unless the option is set.
+- An alert getting worse (orange to red, or a more severe one) is announced
+  again. A lesser one of the same threat type is not.
+- Changed options apply at once, without a restart.
+- Requests to external services carry a generic User-Agent (name and version).
+
+### Fixed
+- A failing source is no longer read as "no alert", and no longer cancels an
+  active alert.
+- `binary_sensor.alert` now turns off when an alert is cancelled automatically.
+- A real alert hidden by a drill or a manual alert triggers once that one is
+  cancelled, instead of being lost.
+- Public walking routes were driving routes: they now use the pedestrian server
+  routing.openstreetmap.de. Saved addresses are corrected at load; self-hosted
+  servers are left alone.
+- Overpass error pages and error remarks are failures: the next server is tried
+  and no empty result is cached.
+- The first alert poll no longer delays the setup.
+
+### Removed
+- Géorisques source: it lists permanent risks, not alerts. A saved option is
+  ignored with a warning.
+- Alert radius option, no longer used.
+
 ## [0.6.5] — 2026-04-14
 
 Cleanup sprint closing the remaining v0.6 enhancement backlog (#16, #17, #19,
