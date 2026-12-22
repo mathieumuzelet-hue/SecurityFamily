@@ -2,9 +2,9 @@
 
 All notable changes to Shelter Finder are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.6.9] — 2026-12-22
 
-Version 0.6.9. The map background works again: CARTO now asks for a key.
+The map background works again: CARTO now asks for a key.
 
 ### Added
 - Card options `tile_url` and `tile_attribution`, to choose the map provider.
