@@ -22,6 +22,7 @@ from custom_components.shelter_finder.const import (
     DOMAIN,
     OSRM_PUBLIC_URLS,
     SEVERITY_LEVELS,
+    THREAT_TYPES,
 )
 from tests.fakes import FakeResponse, FakeSession, geo, vigilance
 from tests.test_setup_entry import PKG, ha, overpass, setup  # noqa: F401
@@ -46,6 +47,7 @@ SAVED = {
     "adaptive_radius": False,
     "osrm_enabled": True,
     "osrm_transport_mode": "driving",
+    "enabled_threats": ["flood", "storm"],
     "department": "2A",
     "provider_poll_interval": 91,
     "cache_ttl": 13,
@@ -314,6 +316,40 @@ async def test_volume_is_a_percentage_and_speakers_can_be_emptied(ha) -> None:
 
 
 # --- shelter search ---------------------------------------------------------------
+
+@pytest.mark.parametrize(("options", "data", "expected"), [
+    ({"enabled_threats": ["flood"]}, {"enabled_threats": ["storm"]}, ["flood"]),
+    ({}, {"enabled_threats": ["storm"]}, ["storm"]),
+    ({}, {}, THREAT_TYPES),
+])
+async def test_search_page_shows_the_current_threats(ha, options, data, expected) -> None:
+    entry = await setup(ha, options)
+    ha.config_entries.async_update_entry(entry, data={**entry.data, **data})
+    await ha.async_block_till_done()
+    form = await open_page(ha, entry, "search")
+    assert shown(form)["enabled_threats"] == expected
+    assert choices(form, "enabled_threats") == THREAT_TYPES
+
+
+async def test_chosen_threats_are_saved_and_used_at_once(ha) -> None:
+    entry = await setup(ha, {"max_re_notifications": 9})
+    await edit(ha, entry, "search", enabled_threats=["earthquake", "flood"])
+    assert entry.options["enabled_threats"] == ["earthquake", "flood"]
+    assert entry.options["max_re_notifications"] == 9
+    alerts = ha.data[DOMAIN][entry.entry_id]["alert_coordinator"]
+    assert alerts.enabled_threats == ["earthquake", "flood"]
+
+
+async def test_at_least_one_threat_is_needed(ha) -> None:
+    entry = await setup(ha, {"enabled_threats": ["flood"]})
+    result = await edit(ha, entry, "search", enabled_threats=[], search_radius=3)
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"enabled_threats": "threats_required"}
+    # What was typed stays in the form, nothing is saved.
+    assert shown(result)["enabled_threats"] == []
+    assert shown(result)["search_radius"] == 3
+    assert dict(entry.options) == {"enabled_threats": ["flood"]}
+
 
 async def test_distance_is_in_kilometers_and_stored_in_meters(ha) -> None:
     entry = await setup(ha)

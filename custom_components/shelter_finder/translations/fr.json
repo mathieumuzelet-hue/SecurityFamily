@@ -93,12 +93,14 @@
         "title": "Recherche d'abris",
         "description": "Où chercher les abris, et comment vous y allez.",
         "data": {
+          "enabled_threats": "Dangers à prendre en compte",
           "search_radius": "Distance de recherche",
           "adaptive_radius": "Chercher plus loin si besoin",
           "osrm_enabled": "Calculer le trajet réel",
           "osrm_transport_mode": "Je vais à l'abri"
         },
         "data_description": {
+          "enabled_threats": "Sans alerte, la carte montre les lieux les plus utiles face à ces dangers.",
           "search_radius": "Autour de chaque personne. Un changement compte à la prochaine mise à jour de la liste des abris, en général dans la journée.",
           "adaptive_radius": "Quand moins de 3 abris sont trouvés, la recherche s'élargit, sans dépasser 15 km.",
           "osrm_enabled": "Suit les rues et les chemins. Les positions sont alors envoyées à un serveur d'itinéraires. Sinon, la distance est à vol d'oiseau.",
@@ -136,7 +138,8 @@
       "invalid_department": "Département inconnu. Saisissez un code de métropole ou de Corse, comme 01, 75 ou 2A.",
       "invalid_url": "Adresse incorrecte. Elle doit commencer par http ou https.",
       "osrm_url_required": "Saisissez l'adresse de votre serveur, qui commence par http ou https, ou choisissez le serveur public.",
-      "osrm_url_unused": "Pour utiliser cette adresse, choisissez « Le mien » juste au-dessus. Sinon, videz ce champ."
+      "osrm_url_unused": "Pour utiliser cette adresse, choisissez « Le mien » juste au-dessus. Sinon, videz ce champ.",
+      "threats_required": "Choisissez au moins un danger."
     }
   },
   "selector": {
