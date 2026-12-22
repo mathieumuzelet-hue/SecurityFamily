@@ -41,6 +41,8 @@ most versatile ones; during an alert, those suited to that threat.
   within 15 km in a straight line. Beyond, no place is proposed.
 - Travel times without a real route use the option "I go to the shelter", once
   saved, instead of the choice made at the first setup.
+- Open spaces are rated 1 instead of 3 for a flood: parks are often in flood
+  plains. They are never recommended during one.
 - Notifications give the type of the place in French.
 - Card: smaller markers for average places, unsuited places hidden during an
   alert, walking times only up to 10 km. The star is always on top. Where places
@@ -51,8 +53,11 @@ most versatile ones; during an alert, those suited to that threat.
 - Parks and pitches do not count to widen the search.
 
 ### Fixed
-- Surface and elevated railway stations are no longer taken for metro stations.
-  A station must be clearly underground.
+- Ordinary railway stations are no longer taken for metro stations. A metro
+  station is presumed underground unless OpenStreetMap says otherwise, so a few
+  elevated ones may remain.
+- Places that are closed, under construction or only planned are left out, metro
+  stations among them.
 - Bus shelters, picnic shelters and other open ones are gone: only closed huts
   (`basic_hut`, `weather_shelter`) are kept.
 - Ruins, abandoned and historic works are no longer proposed. Of the bunkers,
@@ -62,10 +67,11 @@ most versatile ones; during an alert, those suited to that threat.
 - A failure of the route server no longer leaves a person without a place:
   straight-line distances are used.
 - The map shows the new place even when the person has not moved.
+- The places leave the map while the integration is reloaded or once removed.
 
 ### Upgrading
 - The saved shelter list is downloaded again at once. Until it succeeds, the
-  stations and shelters of the old list are not used.
+  stations, shelters and bunkers of the old list are not used.
 - With your own OpenStreetMap tags, nothing is left out: a place that would be
   refused is listed as a plain shelter.
 

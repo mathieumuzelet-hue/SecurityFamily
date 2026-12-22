@@ -46,7 +46,7 @@ Alerts can be fired manually, via an external webhook, or automatically by the M
 
 - **Des lieux adaptés au danger** : sans alerte, la carte montre les lieux les plus polyvalents pour les dangers cochés ; pendant une alerte, les mieux adaptés à la menace. Il se peut qu'aucun lieu ne soit proposé : la notification le dit alors.
 - **Recommandé ne veut plus dire le plus proche** : `sensor.{person}_shelter_nearest`, la distance et le temps de trajet décrivent le lieu recommandé.
-- **Lieux triés plus sévèrement** : fini les gares en surface, les abribus et les bunkers historiques ou en ruine ; les parkings souterrains, les parcs et les terrains de sport arrivent ([détails](#lieux-recherchés)).
+- **Lieux triés plus sévèrement** : fini les gares ordinaires, les stations fermées, les abribus et les bunkers historiques ou en ruine ; les parkings souterrains, les parcs et les terrains de sport arrivent ([détails](#lieux-recherchés)).
 - **Carte plus lisible** : un pictogramme par type, une ligne qui dit pour quoi les lieux sont choisis, l'étoile toujours au-dessus, et seulement les mieux notés là où les lieux sont serrés (zoomez pour voir les autres).
 - _Places suited to the danger: the most versatile ones without an alert, those suited to the threat during one. Where places are close together, the map draws the best rated: zoom in for the others. The "nearest" sensors now describe the recommended place._
 
@@ -330,7 +330,7 @@ Affiche : marqueurs personnes (cercles colorés), marqueurs des lieux, lignes po
 |---|---|
 | Étoile et halo pulsant | Lieu recommandé pour une personne |
 | Carré avec pictogramme (métro, bouclier, mairie, école, parking...) | Lieu bien adapté : note de 5 ou plus |
-| Petit rond pâle | Lieu moyen : note de 3 à moins de 5. Aussi les lieux inadaptés hors alerte, et les lieux ajoutés à la main inadaptés pendant une alerte |
+| Petit rond pâle | Lieu moyen (note de 3 à moins de 5), ou lieu bien noté qui manque de place à ce niveau de zoom. Aussi les lieux inadaptés hors alerte, et les lieux ajoutés à la main inadaptés pendant une alerte |
 | Rien | Lieu inadapté (note de moins de 3) pendant une alerte |
 
 Au-dessus de la carte, une ligne dit pour quoi les lieux sont choisis : « Abris polyvalents », « Lieux adaptés : séisme », ou « Aucun lieu adapté connu : suivez les consignes des autorités ».
@@ -397,7 +397,7 @@ L'ID webhook s'affiche dans les Options de l'intégration.
 
 | Type | Ce qui est gardé |
 |---|---|
-| **Station de métro** | Station clairement souterraine : station de métro, ou gare marquée souterraine ou en tunnel. Les gares en surface ou aériennes sont écartées. |
+| **Station de métro** | Station de métro, ou gare marquée souterraine ou en tunnel. Une gare ordinaire n'est pas gardée. Une station de métro est supposée souterraine, sauf si OpenStreetMap dit le contraire : quelques stations aériennes peuvent donc rester. |
 | **Bunker** | `building=bunker` sans précision, ou bunker marqué comme abri pour les personnes (`bunker_type`). `military=bunker` sans cette précision et les ouvrages historiques sont écartés. |
 | **Parking souterrain** (v0.7.0) | `parking=underground`, sauf accès privé, sur autorisation ou réservé aux résidents. |
 | **Abri** | Seulement les refuges fermés (`basic_hut`, `weather_shelter`). Les abribus, abris de pique-nique, kiosques et abris sans précision sont écartés. |
@@ -405,11 +405,11 @@ L'ID webhook s'affiche dans les Options de l'intégration.
 | **École, hôpital, commissariat, lieu de culte, gymnase** | Comme dans OpenStreetMap |
 | **Espace dégagé** | Parcs et terrains de sport en plein air d'au moins 50 m de côté, les 20 plus proches par personne |
 
-Partout : un lieu privé, sans accès, en ruine ou à l'abandon est écarté. Les lieux ajoutés à la main sont toujours gardés. Deux lieux ne sont regroupés que s'ils sont du même type, à moins de 50 m.
+Partout : un lieu privé, sans accès, fermé, en travaux, en projet, en ruine ou à l'abandon est écarté. Les lieux ajoutés à la main sont toujours gardés. Deux lieux ne sont regroupés que s'ils sont du même type, à moins de 50 m.
 
 **Avec vos propres étiquettes OpenStreetMap** (Réglages avancés), rien n'est écarté : un lieu qui serait refusé est listé comme simple « Abri ». Vérifiez donc ce que vous ajoutez. `&` réunit deux conditions dans une étiquette : `amenity=parking&parking=underground`.
 
-Après la mise à jour vers la v0.7.0, la liste est téléchargée à nouveau aussitôt. Tant que ce n'est pas fait, les « métros » et « abris » de l'ancienne liste ne sont plus utilisés.
+Après la mise à jour vers la v0.7.0, la liste est téléchargée à nouveau aussitôt. Tant que ce n'est pas fait, les « métros », « abris » et « bunkers » de l'ancienne liste ne sont plus utilisés.
 
 ---
 
@@ -430,7 +430,7 @@ Le choix combine **type de menace × type de lieu × temps de trajet**. La table
 | **hospital** | 3 | 4 | 4 | 4 | 7 | 3 |
 | **government** (bât. officiel) | 3 | 3 | 6 | 5 | 7 | 4 |
 | **police** (commissariat) _v0.6.4_ | 5 | 3 | **9** | 6 | 5 | 3 |
-| **open_space** (espace dégagé) | 1 | **10** | 1 | 1 | 3 | 0 |
+| **open_space** (espace dégagé) | 1 | **10** | 1 | 1 | 1 | 0 |
 
 **La note du type** :
 - **pendant une alerte** : celle de la menace en cours. Un lieu noté moins de 3 n'est **jamais** recommandé, même s'il est seul ;

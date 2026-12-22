@@ -939,7 +939,13 @@ const _createCardClass = (Base) => class ShelterMapCard extends Base {
 
     // Read all shelters from binary_sensor.alert attributes
     var alertState = hass.states["binary_sensor.alert"];
-    if (!alertState || !alertState.attributes || !alertState.attributes.shelters) return;
+    if (!alertState || !alertState.attributes || !alertState.attributes.shelters) {
+      // Reloading or removed: what is drawn may no longer be true.
+      this._shown = null;
+      this._clearShelters();
+      this._updateCrowded();
+      return;
+    }
 
     // Drawing again closes the open popup: not for a state of something else.
     var entities = this.config.entities || [];
@@ -963,15 +969,7 @@ const _createCardClass = (Base) => class ShelterMapCard extends Base {
     });
     var seenIds = new Set();
 
-    // Clear old route lines
-    for (var r = 0; r < this._routeLines.length; r++) {
-      this._map.removeLayer(this._routeLines[r]);
-    }
-    this._routeLines = [];
-
-    // Clear old shelter markers (to handle recommended status changes)
-    this._shelterMarkers.forEach(function(entry) { entry.marker.remove(); });
-    this._shelterMarkers.clear();
+    this._clearShelters();
 
     for (var i = 0; i < shelters.length; i++) {
       var s = shelters[i];
@@ -1007,6 +1005,16 @@ const _createCardClass = (Base) => class ShelterMapCard extends Base {
       ).addTo(self._map);
       self._routeLines.push(line);
     });
+  }
+
+  // The places, the star and the lines.
+  _clearShelters() {
+    for (var i = 0; i < this._routeLines.length; i++) {
+      this._map.removeLayer(this._routeLines[i]);
+    }
+    this._routeLines = [];
+    this._shelterMarkers.forEach(function(entry) { entry.marker.remove(); });
+    this._shelterMarkers.clear();
   }
 
   // Which places have room at this zoom, and how they are drawn.

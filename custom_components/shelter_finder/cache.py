@@ -8,14 +8,17 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .const import SHELTER_LABELS_FR
+
 _LOGGER = logging.getLogger(__name__)
 
 CACHE_FILENAME = "shelter_finder_cache.json"
 POI_FILENAME = "shelter_finder_pois.json"
 
-# Version 1 was a bare list, with stations and shelters of any kind.
+# Version 1 was a bare list, with stations, shelters and bunkers of any kind,
+# war ruins included. A place without a name was called by its type.
 CACHE_VERSION = 2
-UNCHECKABLE_V1_TYPES = ("subway", "shelter")
+UNCHECKABLE_V1_TYPES = ("subway", "shelter", "bunker")
 
 
 class ShelterCache:
@@ -65,7 +68,10 @@ class ShelterCache:
             return None
         if isinstance(data, list):
             kept = [
-                s for s in data
+                {**s, "name": SHELTER_LABELS_FR[s["name"]]}
+                if s.get("name") in SHELTER_LABELS_FR and s["name"] == s.get("shelter_type")
+                else s
+                for s in data
                 if isinstance(s, dict) and s.get("shelter_type") not in UNCHECKABLE_V1_TYPES
             ]
             # Nothing left says nothing about the places around: no list yet.

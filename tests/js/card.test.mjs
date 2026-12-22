@@ -44,7 +44,7 @@ class FakeElement {
 
 /** Load the card in a new fake page. */
 function page(prepare = () => {}) {
-  const p = { maps: [], layers: [], popups: [], icons: [], fits: [], markers: [], logs: [], defined: {}, scale: 40000, maxZoom: 20 };
+  const p = { maps: [], layers: [], popups: [], icons: [], fits: [], markers: [], lines: [], logs: [], defined: {}, scale: 40000, maxZoom: 20 };
   const L = {
     map() {
       const map = new Emitter();
@@ -59,7 +59,8 @@ function page(prepare = () => {}) {
         getPixelBounds: () => ({ min: { x: 1, y: 1 }, max: { x: 511, y: 511 } }),
         fitBounds: (points, options) => { p.fits.push({ points, options }); },
         setView: (center) => { p.view = center; },
-        invalidateSize: () => {}, removeLayer: () => {},
+        invalidateSize: () => {},
+        removeLayer: (layer) => { p.lines = p.lines.filter((l) => l !== layer); },
         remove: () => { map.removed = true; },
       });
       p.maps.push(map);
@@ -90,7 +91,10 @@ function page(prepare = () => {}) {
       };
       return marker;
     },
-    polyline: () => ({ addTo: () => ({}) }),
+    polyline(points) {
+      const line = { points, addTo: () => { p.lines.push(line); return line; } };
+      return line;
+    },
   };
   p.registry = (defined) => ({
     get: (n) => defined[n],
@@ -544,6 +548,25 @@ test("a state that has nothing to do with the map leaves the places alone", asyn
   card.hass = { ...hass, states: { ...hass.states, "light.kitchen": { state: "on", attributes: {} } } };
   assert.equal(at(p, SCHOOL), before); // else its open popup would close
 });
+
+for (const [name, gone] of [
+  ["is missing", {}],
+  ["is not available", { "binary_sensor.alert": { state: "unavailable", attributes: {} } }],
+]) {
+  test(`the places leave the map while the alert sensor ${name}`, async () => {
+    const states = { ...alert("off", [SCHOOL, PARK]), ...recommend("alice", SCHOOL) };
+    const { p, card } = await show(makeHass(states));
+    assert.equal(p.markers.length, 3); // Alice and two places
+    assert.equal(p.lines.length, 1);
+    card.hass = makeHass({ ...recommend("alice", SCHOOL), ...gone });
+    assert.deepEqual(p.markers.map((m) => m.options.title), ["Alice"]);
+    assert.equal(p.lines.length, 0);
+    card.hass = makeHass(states);
+    assert.equal(p.markers.length, 3);
+    assert.equal(at(p, SCHOOL).options.title, "Lieu recommandé : École");
+    assert.equal(p.lines.length, 1);
+  });
+}
 
 test("the popup of a person follows the recommendation without a move", async () => {
   const hass = makeHass({ ...alert("off", [SCHOOL, PARK]), ...recommend("alice", SCHOOL) });

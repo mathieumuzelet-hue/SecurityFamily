@@ -86,6 +86,7 @@ def test_load_stale(cache_dir: Path) -> None:
 OLD_LIST = [
     {"name": "Gare", "shelter_type": "subway"},
     {"name": "Abribus", "shelter_type": "shelter"},
+    {"name": "Fort en ruine", "shelter_type": "bunker"},
     {"name": "École", "shelter_type": "school"},
 ]
 
@@ -102,10 +103,21 @@ def test_old_file_is_outdated_and_loses_what_cannot_be_checked(
     (cache_dir / "shelter_finder_cache.json").write_text(json.dumps(OLD_LIST), encoding="utf-8")
     assert cache.is_valid() is False
     assert cache.load() == []
-    assert cache.load_stale() == [OLD_LIST[2]]
+    assert cache.load_stale() == [OLD_LIST[3]]
 
 
-@pytest.mark.parametrize(("old", "expected"), [(OLD_LIST[:2], None), ([], [])])
+def test_an_unnamed_place_of_an_old_file_gets_a_french_name(
+    cache: ShelterCache, cache_dir: Path,
+) -> None:
+    old = [
+        {"name": "school", "shelter_type": "school"}, {"name": "school", "shelter_type": "police"},
+        {"shelter_type": "civic"}, {"name": "castle", "shelter_type": "castle"},
+    ]
+    (cache_dir / "shelter_finder_cache.json").write_text(json.dumps(old), encoding="utf-8")
+    assert cache.load_stale() == [{"name": "École", "shelter_type": "school"}, *old[1:]]
+
+
+@pytest.mark.parametrize(("old", "expected"), [(OLD_LIST[:3], None), ([], [])])
 def test_old_file_with_nothing_left_is_no_list(
     cache: ShelterCache, cache_dir: Path, old, expected,
 ) -> None:
