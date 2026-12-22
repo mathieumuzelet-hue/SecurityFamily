@@ -21,6 +21,13 @@ trigger_alert:
       required: false
       selector:
         text:
+    drill:
+      name: Drill
+      description: Exercise only. Notifications are marked [EXERCICE] and never bypass silent mode.
+      required: false
+      default: false
+      selector:
+        boolean:
 
 cancel_alert:
   name: Cancel alert
@@ -76,6 +83,8 @@ add_custom_poi:
             - sports
             - hospital
             - government
+            - police
+            - open_space
     notes:
       name: Notes
       description: Optional notes (access code, hours, etc.)
