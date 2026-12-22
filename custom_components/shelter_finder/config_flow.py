@@ -426,7 +426,9 @@ class ShelterFinderOptionsFlow(OptionsFlow):
                 ): BooleanSelector(),
                 vol.Required(
                     CONF_OSRM_TRANSPORT_MODE,
-                    default=cur.get(CONF_OSRM_TRANSPORT_MODE, DEFAULT_OSRM_TRANSPORT_MODE),
+                    # Until this page is saved, the choice of the first setup counts.
+                    default=cur.get(CONF_OSRM_TRANSPORT_MODE)
+                    or cur.get(CONF_DEFAULT_TRAVEL_MODE, DEFAULT_TRAVEL_MODE),
                 ): _choice(OSRM_TRANSPORT_MODES, "travel_mode"),
             }),
             errors=errors,

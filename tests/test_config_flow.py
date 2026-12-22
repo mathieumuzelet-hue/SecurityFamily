@@ -349,6 +349,30 @@ async def test_chosen_threats_are_saved_and_used_at_once(ha) -> None:
     assert alerts.enabled_threats == ["earthquake", "flood"]
 
 
+@pytest.mark.parametrize("url", [None, OSRM_PUBLIC_URLS["walking"]])
+@pytest.mark.parametrize("mode", ["walking", "driving"])
+async def test_the_travel_mode_of_the_first_setup_is_kept(ha, mode, url) -> None:
+    entry = await setup(ha, {"osrm_url": url} if url else {})
+    ha.config_entries.async_update_entry(
+        entry, data={**entry.data, "default_travel_mode": mode},
+    )
+    await ha.async_block_till_done()
+    form = await open_page(ha, entry, "search")
+    assert shown(form)["osrm_transport_mode"] == mode
+    await submit(ha, form)
+    data = ha.data[DOMAIN][entry.entry_id]
+    assert data["alert_coordinator"].travel_mode == mode
+    # The public servers only know one way of travelling each.
+    assert data["routing_service"].url == OSRM_PUBLIC_URLS[mode]
+    assert data["routing_service"].transport_mode == {"walking": "foot"}.get(mode, mode)
+
+
+async def test_the_travel_mode_of_the_options_wins(ha) -> None:
+    entry = await setup(ha, {"default_travel_mode": "driving", "osrm_transport_mode": "walking"})
+    form = await open_page(ha, entry, "search")
+    assert shown(form)["osrm_transport_mode"] == "walking"
+
+
 async def test_at_least_one_threat_is_needed(ha) -> None:
     entry = await setup(ha, {"enabled_threats": ["flood"]})
     result = await edit(ha, entry, "search", enabled_threats=[], search_radius=3)
