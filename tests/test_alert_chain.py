@@ -1,0 +1,400 @@
+# ruff: noqa: F811
+"""From each trigger to the phones, in a real Home Assistant core."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+from custom_components.shelter_finder.const import CONF_PERSONS, DOMAIN
+from custom_components.shelter_finder.webhook import async_handle_webhook
+from tests.fakes import FakeResponse, FakeSession, geo, vigilance
+from tests.test_setup_entry import PKG, SHELTERS, ha, overpass, setup  # noqa: F401
+
+ALICE, BOB = "person.alice", "person.bob"
+ACTION_EVENT = "mobile_app_notification_action"
+HOME = {"latitude": 48.8566, "longitude": 2.3522}
+
+
+class Phones:
+    """Records what each phone receives, in order."""
+
+    def __init__(self, hass) -> None:
+        self.hass = hass
+        self.received: list[tuple[str, dict]] = []
+        self.errors: dict[str, Exception] = {}
+        self.gates: dict[str, asyncio.Event] = {}
+        for name in ("alice", "bob"):
+            hass.services.async_register("notify", f"mobile_app_{name}", self._handle)
+
+    async def _handle(self, call) -> None:
+        name = call.service.removeprefix("mobile_app_")
+        if name in self.gates:
+            await self.gates[name].wait()
+        if name in self.errors:
+            raise self.errors[name]
+        self.received.append((name, dict(call.data)))
+
+    def of(self, name: str) -> list[dict]:
+        return [data for who, data in self.received if who == name]
+
+
+@pytest.fixture
+def phones(ha):
+    ha.states.async_set(ALICE, "not_home", HOME)
+    ha.states.async_set(BOB, "unknown")  # no position
+    return Phones(ha)
+
+
+@pytest.fixture
+def start(ha, phones):
+    async def _start(**options):
+        return await setup(ha, {CONF_PERSONS: [ALICE, BOB], **options})
+    return _start
+
+
+async def press(hass, key: str) -> None:
+    entity_id = er.async_get(hass).async_get_entity_id("button", DOMAIN, f"{DOMAIN}_{key}")
+    await hass.services.async_call("button", "press", {"entity_id": entity_id}, blocking=True)
+    await hass.async_block_till_done()
+
+
+async def service(hass, name: str, **data) -> None:
+    await hass.services.async_call(DOMAIN, name, data, blocking=True)
+    await hass.async_block_till_done()
+
+
+async def webhook(hass, **payload):
+    request = SimpleNamespace(json=AsyncMock(return_value=payload))
+    return await async_handle_webhook(hass, "id", request)
+
+
+async def advance(hass, freezer, minutes: float) -> None:
+    freezer.tick(timedelta(minutes=minutes))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+
+
+def tap(hass, notification: dict) -> None:
+    hass.bus.async_fire(ACTION_EVENT, {"action": notification["data"]["actions"][0]["action"]})
+
+
+def alert(hass):
+    return hass.states.get("binary_sensor.alert")
+
+
+async def _by_service(hass):
+    await service(hass, "trigger_alert", threat_type="storm")
+
+
+async def _by_button(hass):
+    await press(hass, "trigger_alert")
+
+
+async def _by_webhook(hass):
+    assert (await webhook(hass, threat_type="storm", source="test")).status == 200
+    await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(("trigger", "origin"), [
+    (_by_service, "service"), (_by_button, "button"), (_by_webhook, "webhook:test"),
+])
+async def test_every_trigger_notifies_everyone(ha, phones, start, trigger, origin) -> None:
+    await start()
+    await trigger(ha)
+    assert alert(ha).state == "on"
+    assert alert(ha).attributes["triggered_by"] == origin
+    assert [name for name, _ in sorted(phones.received, key=lambda r: r[0])] == ["alice", "bob"]
+
+    alice, bob = phones.of("alice")[0], phones.of("bob")[0]
+    assert alice["title"] == bob["title"] == "Shelter Finder - storm"
+    assert "Abri: Abri (shelter)" in alice["message"]
+    assert "48.85,2.35" in alice["data"]["url"] == alice["data"]["clickAction"]
+    # No position: same alert, no made-up destination.
+    assert "ALERTE STORM" in bob["message"]
+    assert "Aucun abri connu" in bob["message"]
+    assert "consignes des autorités" in bob["message"]
+    assert "url" not in bob["data"] and "clickAction" not in bob["data"]
+
+
+async def test_meteo_france_notifies_and_ends(ha, phones, freezer) -> None:
+    freezer.move_to("2026-07-14T21:30:00Z")
+    session = FakeSession(geo=geo("paris"), DPVigilance=vigilance("2026-07-14_heat_red"))
+    with patch(f"{PKG}.async_get_clientsession", return_value=session):
+        entry = await setup(ha, {
+            CONF_PERSONS: [ALICE, BOB], "provider_meteo_france": True,
+            "meteo_france_api_key": "not-a-real-key", "department": "75",
+            "max_re_notifications": 1,
+        })
+        await ha.async_block_till_done(wait_background_tasks=True)
+    assert len(phones.of("alice")) == len(phones.of("bob")) == 1
+    assert alert(ha).attributes["triggered_by"] == "provider:meteo_france"
+
+    manager = ha.data[DOMAIN][entry.entry_id]["alert_provider_manager"]
+    await manager.async_poll_once()  # same warning: nothing new
+    await ha.async_block_till_done()
+    assert len(phones.of("alice")) == 1
+
+    session.answers["DPVigilance"] = FakeResponse(status=503)
+    freezer.tick(timedelta(minutes=6))
+    await manager.async_poll_once()  # an outage is not the end of the alert
+    await ha.async_block_till_done()
+    assert alert(ha).state == "on"
+
+    for provider in manager._providers:
+        provider.async_fetch_alerts = AsyncMock(return_value=[])
+    await manager.async_poll_once()
+    await ha.async_block_till_done()
+    assert alert(ha).state == "off"
+    assert "terminée" in phones.of("alice")[-1]["title"]
+
+
+async def test_free_message_comes_first(ha, phones, start) -> None:
+    await start()
+    await service(ha, "trigger_alert", threat_type="flood", message="Montez à l'étage")
+    for name in ("alice", "bob"):
+        assert phones.of(name)[0]["message"].startswith("Montez à l'étage\n\nALERTE FLOOD")
+
+
+async def test_webhook_answers_before_the_phones(ha, phones, start) -> None:
+    await start()
+    phones.gates["alice"] = gate = asyncio.Event()
+    response = await asyncio.wait_for(webhook(ha, threat_type="attack"), 1)
+    assert response.status == 200
+    assert phones.of("alice") == []
+    gate.set()
+    await ha.async_block_till_done()
+    assert len(phones.of("alice")) == 1
+
+
+async def test_real_alert_bypasses_silent_mode(ha, phones, start) -> None:
+    await start()
+    await press(ha, "trigger_alert")
+    data = phones.of("alice")[0]["data"]
+    assert data["push"] == {"sound": {"name": "default", "critical": 1, "volume": 1.0}}
+    assert (data["channel"], data["priority"], data["ttl"]) == ("alarm_stream", "high", 0)
+
+
+def assert_quiet(notification: dict) -> None:
+    data = notification["data"]
+    assert "push" not in data and "channel" not in data and "ttl" not in data
+    assert data["priority"] == "normal"
+
+
+async def test_drill_stays_quiet_and_marked_to_the_end(ha, phones, start, freezer) -> None:
+    await start(max_re_notifications=1)
+    await press(ha, "drill_alert_flood")
+    await advance(ha, freezer, 5)
+    await press(ha, "cancel_alert")
+    received = phones.of("alice")
+    assert len(received) == 3
+    for notification in received:
+        assert notification["title"].startswith("[EXERCICE] ")
+        assert_quiet(notification)
+
+
+async def test_cancelling_replaces_the_alert_and_stops_reminders(ha, phones, start, freezer) -> None:
+    await start()
+    await press(ha, "trigger_alert")
+    await service(ha, "cancel_alert")
+    assert alert(ha).state == "off"
+    for name in ("alice", "bob"):
+        first, end = phones.of(name)
+        assert "terminée" in end["title"] and "terminée" in end["message"]
+        assert end["data"]["tag"] == first["data"]["tag"]
+        assert "actions" not in end["data"]
+        assert_quiet(end)
+    await advance(ha, freezer, 60)
+    await service(ha, "cancel_alert")  # nothing left to end
+    assert len(phones.received) == 4
+
+
+async def test_reminders_are_counted_after_the_first_notification(ha, phones, start, freezer) -> None:
+    await start(re_notification_interval=10, max_re_notifications=2)
+    await press(ha, "trigger_alert")
+    await advance(ha, freezer, 9)
+    assert len(phones.of("alice")) == 1
+    await advance(ha, freezer, 1.1)
+    assert len(phones.of("alice")) == 2
+    for _ in range(4):
+        await advance(ha, freezer, 10.1)
+    for name in ("alice", "bob"):
+        received = phones.of(name)
+        assert len(received) == 3
+        assert len({n["data"]["tag"] for n in received}) == 1
+    assert received[-1]["data"]["channel"] == "alarm_stream"
+
+
+async def test_zero_disables_reminders(ha, phones, start, freezer) -> None:
+    await start(max_re_notifications=0)
+    await press(ha, "trigger_alert")
+    await advance(ha, freezer, 60)
+    assert len(phones.of("alice")) == 1
+
+
+async def test_reminder_uses_the_current_position(ha, phones, start, freezer, overpass) -> None:
+    overpass.return_value = [
+        *SHELTERS,
+        {**SHELTERS[0], "osm_id": "node/2", "name": "Loin", "latitude": 48.95, "longitude": 2.35},
+    ]
+    await start()
+    await press(ha, "trigger_alert")
+    ha.states.async_set(ALICE, "not_home", {"latitude": 48.951, "longitude": 2.35})
+    ha.states.async_set(BOB, "not_home", HOME)
+    await advance(ha, freezer, 5)
+    assert "Abri: Abri" in phones.of("alice")[0]["message"]
+    assert "Abri: Loin" in phones.of("alice")[1]["message"]
+    assert "Abri: Abri" in phones.of("bob")[1]["message"]
+
+
+async def test_safe_button_confirms_only_that_person(ha, phones, start, freezer) -> None:
+    await start()
+    await press(ha, "trigger_alert")
+    assert alert(ha).attributes["persons_total"] == [ALICE, BOB]
+    tap(ha, phones.of("alice")[0])
+    await ha.async_block_till_done()
+    assert alert(ha).attributes["persons_safe"] == [ALICE]
+    await advance(ha, freezer, 5)
+    assert (len(phones.of("alice")), len(phones.of("bob"))) == (1, 2)
+
+    tap(ha, phones.of("bob")[1])
+    await ha.async_block_till_done()
+    assert alert(ha).attributes["persons_safe"] == [ALICE, BOB]
+    await advance(ha, freezer, 5)
+    assert len(phones.of("bob")) == 2
+
+
+async def test_old_notification_does_not_confirm_a_new_alert(ha, phones, start) -> None:
+    await start()
+    await press(ha, "trigger_alert")
+    await press(ha, "trigger_alert")
+    old, new = phones.of("alice")
+    tap(ha, old)
+    ha.bus.async_fire(ACTION_EVENT, {"action": "CONFIRM_SAFE"})
+    ha.bus.async_fire(ACTION_EVENT, {})
+    await ha.async_block_till_done()
+    assert alert(ha).attributes["persons_safe"] == []
+    tap(ha, new)
+    await ha.async_block_till_done()
+    assert alert(ha).attributes["persons_safe"] == [ALICE]
+
+
+async def test_new_alert_restarts_everything(ha, phones, start, freezer) -> None:
+    await start(max_re_notifications=1)
+    await press(ha, "trigger_alert")
+    await service(ha, "confirm_safe", person=ALICE)
+    await advance(ha, freezer, 4)
+    await service(ha, "trigger_alert", threat_type="flood")
+    assert alert(ha).attributes["persons_safe"] == []
+    assert len(phones.of("alice")) == 2
+    await advance(ha, freezer, 2)  # the first alert's reminder must be gone
+    assert len(phones.of("alice")) == 2
+    await advance(ha, freezer, 3.1)
+    await advance(ha, freezer, 5.1)
+    assert [n["title"].split()[-1] for n in phones.of("alice")] == ["storm", "flood", "flood"]
+
+
+async def test_unload_stops_reminders_and_the_listener(ha, phones, start, freezer) -> None:
+    entry = await start()
+    await press(ha, "trigger_alert")
+    assert ha.bus.async_listeners()[ACTION_EVENT] == 1
+    assert await ha.config_entries.async_unload(entry.entry_id)
+    await ha.async_block_till_done()
+    assert ACTION_EVENT not in ha.bus.async_listeners()
+    await advance(ha, freezer, 60)
+    assert len(phones.of("alice")) == 1
+
+
+async def test_a_broken_phone_does_not_stop_the_others(ha, phones, start, caplog) -> None:
+    await start()
+    phones.errors["alice"] = HomeAssistantError("offline")
+    await press(ha, "trigger_alert")
+    assert len(phones.of("bob")) == 1
+    assert "mobile_app_alice" in caplog.text
+
+
+@pytest.mark.parametrize("failure", ["hang", "raise"])
+async def test_broken_routing_still_gives_a_shelter(ha, phones, start, failure) -> None:
+    entry = await start()
+
+    async def _routes(*_args, **_kwargs):
+        if failure == "raise":
+            raise RuntimeError("boom")
+        await asyncio.Event().wait()
+
+    routing = ha.data[DOMAIN][entry.entry_id]["routing_service"]
+    with (
+        patch.object(routing, "async_get_routes_batch", _routes),
+        patch(f"{PKG}.alert_dispatcher.SHELTER_LOOKUP_TIMEOUT_S", 0.01),
+        # The sensors use the same routing; not the subject here.
+        patch(f"{PKG}.sensor._RoutingBackedSensorMixin.async_update", AsyncMock()),
+    ):
+        await press(ha, "trigger_alert")
+    assert "Abri: Abri" in phones.of("alice")[0]["message"]
+    assert len(phones.of("bob")) == 1
+
+
+async def test_shelter_search_failure_still_alerts(ha, phones, start) -> None:
+    entry = await start()
+    coordinator = ha.data[DOMAIN][entry.entry_id]["alert_coordinator"]
+    with (
+        patch.object(coordinator, "get_best_shelter", AsyncMock(side_effect=KeyError("x"))),
+        patch(f"{PKG}.sensor._RoutingBackedSensorMixin.async_update", AsyncMock()),
+    ):
+        await press(ha, "trigger_alert")
+    assert "Aucun abri connu" in phones.of("alice")[0]["message"]
+
+
+async def test_person_without_a_phone_is_reported(ha, phones, start, caplog) -> None:
+    await start()
+    ha.services.async_remove("notify", "mobile_app_bob")
+    await press(ha, "trigger_alert")
+    assert len(phones.of("alice")) == 1
+    assert BOB in caplog.text
+    notifications = ha.data["persistent_notification"]
+    assert f"{DOMAIN}_no_phone_bob" in notifications
+    assert f"{DOMAIN}_no_phone_alice" not in notifications
+
+
+async def test_end_never_overtakes_the_alert(ha, phones, start) -> None:
+    await start()
+    phones.gates["alice"] = gate = asyncio.Event()
+    await webhook(ha, threat_type="storm")
+    for _ in range(10):
+        await asyncio.sleep(0)
+    dispatcher = next(iter(ha.data[DOMAIN].values()))["dispatcher"]
+    dispatcher.cancel()
+    gate.set()
+    await ha.async_block_till_done()
+    assert "terminée" in phones.of("alice")[-1]["title"]
+    assert sum("terminée" in n["title"] for n in phones.of("alice")) == 1
+
+
+async def test_voice_from_a_button_without_any_shelter(ha, phones, start, overpass) -> None:
+    overpass.return_value = []
+    spoken = []
+    ha.services.async_register("tts", "speak", lambda call: spoken.append(call.data["message"]))
+    ha.services.async_register("media_player", "volume_set", lambda call: None)
+    await start(tts_enabled=True, tts_media_players=["media_player.a"])
+    with patch(f"{PKG}.tts_service.estimate_duration_seconds", return_value=-2):
+        await press(ha, "drill_alert")
+    assert spoken == [
+        "Ceci est un exercice. Alerte tempete. Aucun abri connu. "
+        "Suivez les consignes des autorites."
+    ]
+
+
+async def test_voice_failure_is_only_logged(ha, phones, start, caplog) -> None:
+    await start()
+    with patch(f"{PKG}.TTSService.async_announce", AsyncMock(side_effect=RuntimeError("boom"))):
+        await press(ha, "trigger_alert")
+    assert len(phones.received) == 2
+    assert "Voice announcement failed" in caplog.text

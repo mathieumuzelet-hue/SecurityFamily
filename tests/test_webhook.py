@@ -12,8 +12,8 @@ def mock_hass():
     alert_coord = MagicMock()
     alert_coord.trigger = MagicMock()
     # Per-entry layout: hass.data[DOMAIN][entry_id] = {...}. The webhook
-    # now iterates entries and triggers each that has an alert_coordinator.
-    hass.data = {"shelter_finder": {"entry_1": {"alert_coordinator": alert_coord}}}
+    # now iterates entries and triggers each that has a dispatcher.
+    hass.data = {"shelter_finder": {"entry_1": {"dispatcher": alert_coord}}}
     return hass
 
 @pytest.fixture
@@ -27,7 +27,7 @@ async def test_webhook_valid_payload(mock_hass):
     request.json = AsyncMock(return_value={"threat_type": "storm", "source": "fr-alert"})
     response = await async_handle_webhook(mock_hass, "test", request)
     assert response.status == 200
-    mock_hass.data["shelter_finder"]["entry_1"]["alert_coordinator"].trigger.assert_called_once_with("storm", triggered_by="webhook:fr-alert")
+    mock_hass.data["shelter_finder"]["entry_1"]["dispatcher"].trigger.assert_called_once_with("storm", triggered_by="webhook:fr-alert", message="")
 
 @pytest.mark.asyncio
 async def test_webhook_invalid_threat_type(mock_hass):
@@ -49,3 +49,6 @@ async def test_webhook_with_optional_message(mock_hass):
     request.json = AsyncMock(return_value={"threat_type": "attack", "message": "Alerte attentat"})
     response = await async_handle_webhook(mock_hass, "test", request)
     assert response.status == 200
+    mock_hass.data["shelter_finder"]["entry_1"]["dispatcher"].trigger.assert_called_once_with(
+        "attack", triggered_by="webhook:unknown", message="Alerte attentat",
+    )

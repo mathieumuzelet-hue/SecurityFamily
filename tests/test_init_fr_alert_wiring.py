@@ -28,8 +28,7 @@ async def test_build_alert_provider_manager_enabled():
         hass=hass,
         session=session,
         config=config,
-        alert_coordinator=alert_coord,
-        trigger_callback=lambda: None,
+        dispatcher=alert_coord,
     )
 
     assert manager is not None
@@ -52,8 +51,7 @@ async def test_build_alert_provider_manager_disabled_returns_none():
         hass=hass,
         session=session,
         config=config,
-        alert_coordinator=MagicMock(),
-        trigger_callback=lambda: None,
+        dispatcher=MagicMock(),
     )
     assert manager is None
 
@@ -68,7 +66,7 @@ async def test_build_alert_provider_manager_clamps_polling_interval():
     }
     manager = sf_init._build_alert_provider_manager(
         hass=hass, session=session, config=config,
-        alert_coordinator=MagicMock(), trigger_callback=lambda: None,
+        dispatcher=MagicMock(),
     )
     assert manager is not None
     assert manager._polling_interval == const.PROVIDER_POLL_INTERVAL_MIN
@@ -76,6 +74,6 @@ async def test_build_alert_provider_manager_clamps_polling_interval():
     config[const.CONF_PROVIDER_POLL_INTERVAL] = 9999
     manager2 = sf_init._build_alert_provider_manager(
         hass=hass, session=session, config=config,
-        alert_coordinator=MagicMock(), trigger_callback=lambda: None,
+        dispatcher=MagicMock(),
     )
     assert manager2._polling_interval == const.PROVIDER_POLL_INTERVAL_MAX

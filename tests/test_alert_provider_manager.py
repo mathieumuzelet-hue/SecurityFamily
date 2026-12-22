@@ -95,8 +95,7 @@ async def test_poll_triggers_alert_when_matching():
     mgr = AlertProviderManager(
         hass=_make_hass_with_home(),
         providers=[provider],
-        alert_coordinator=coord,
-        trigger_callback=lambda: None,
+        dispatcher=coord,
         polling_interval=60,
         auto_cancel=True,
         min_severity="severe",
@@ -115,8 +114,7 @@ async def test_poll_ignores_below_min_severity():
     mgr = AlertProviderManager(
         hass=_make_hass_with_home(),
         providers=[provider],
-        alert_coordinator=coord,
-        trigger_callback=lambda: None,
+        dispatcher=coord,
         polling_interval=60,
         auto_cancel=True,
         min_severity="severe",
@@ -135,8 +133,7 @@ async def test_poll_dedupes_existing_alert_id():
     mgr = AlertProviderManager(
         hass=_make_hass_with_home(),
         providers=[provider],
-        alert_coordinator=coord,
-        trigger_callback=lambda: None,
+        dispatcher=coord,
         polling_interval=60,
         auto_cancel=True,
         min_severity="severe",
@@ -155,8 +152,7 @@ async def test_auto_cancel_when_alert_disappears():
     mgr = AlertProviderManager(
         hass=_make_hass_with_home(),
         providers=[provider],
-        alert_coordinator=coord,
-        trigger_callback=lambda: None,
+        dispatcher=coord,
         polling_interval=60,
         auto_cancel=True,
         min_severity="severe",
@@ -178,8 +174,7 @@ async def test_auto_cancel_disabled_keeps_alert_active():
     mgr = AlertProviderManager(
         hass=_make_hass_with_home(),
         providers=[provider],
-        alert_coordinator=coord,
-        trigger_callback=lambda: None,
+        dispatcher=coord,
         polling_interval=60,
         auto_cancel=False,
         min_severity="severe",
@@ -200,8 +195,7 @@ async def test_auto_cancel_only_cancels_own_trigger():
     mgr = AlertProviderManager(
         hass=_make_hass_with_home(),
         providers=[provider],
-        alert_coordinator=coord,
-        trigger_callback=lambda: None,
+        dispatcher=coord,
         polling_interval=60,
         auto_cancel=True,
         min_severity="severe",
@@ -220,8 +214,7 @@ async def test_does_not_trigger_when_alert_already_active():
     mgr = AlertProviderManager(
         hass=_make_hass_with_home(),
         providers=[provider],
-        alert_coordinator=coord,
-        trigger_callback=lambda: None,
+        dispatcher=coord,
         polling_interval=60,
         auto_cancel=True,
         min_severity="severe",
@@ -233,29 +226,8 @@ async def test_does_not_trigger_when_alert_already_active():
     assert coord.trigger_calls == [("attack", "manual")]
 
 
-@pytest.mark.asyncio
-async def test_trigger_callback_called_on_trigger():
-    provider = _FakeProvider([_alert("a1")])
-    coord = _FakeCoordinator()
-    calls: list[int] = []
-    mgr = AlertProviderManager(
-        hass=_make_hass_with_home(),
-        providers=[provider],
-        alert_coordinator=coord,
-        trigger_callback=lambda: calls.append(1),
-        polling_interval=60,
-        auto_cancel=True,
-        min_severity="severe",
-    )
-
-    await mgr.async_poll_once()
-
-    assert calls == [1]
-
-
 def _manager(provider, coord, hass=None, **kwargs) -> AlertProviderManager:
     options = {
-        "trigger_callback": lambda: None,
         "polling_interval": 60,
         "auto_cancel": True,
         "min_severity": "severe",
@@ -264,7 +236,7 @@ def _manager(provider, coord, hass=None, **kwargs) -> AlertProviderManager:
     return AlertProviderManager(
         hass=hass or _make_hass_with_home(),
         providers=[provider],
-        alert_coordinator=coord,
+        dispatcher=coord,
         **options,
     )
 
@@ -304,19 +276,6 @@ async def test_failure_neither_cancels_nor_repeats_the_alert(error):
     provider._alerts = []
     await mgr.async_poll_once()
     assert coord.cancel_calls == 1
-
-
-@pytest.mark.asyncio
-async def test_cancel_callback_refreshes_the_entities():
-    provider = _FakeProvider([_alert("a1")])
-    cancelled: list[int] = []
-    mgr = _manager(
-        provider, _FakeCoordinator(), cancel_callback=lambda: cancelled.append(1),
-    )
-    await mgr.async_poll_once()
-    provider._alerts = []
-    await mgr.async_poll_once()
-    assert cancelled == [1]
 
 
 @pytest.mark.asyncio

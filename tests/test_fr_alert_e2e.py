@@ -20,14 +20,13 @@ async def test_red_vigilance_at_home_triggers_and_survives_an_outage():
     session = FakeSession(geo=geo("paris"), DPVigilance=vigilance("2026-07-14_heat_red"))
     now = [datetime(2026, 7, 14, 21, 30, tzinfo=timezone.utc)]
     coord = AlertCoordinator(hass=hass, shelter_coordinator=MagicMock(), persons=[])
-    notified: list[int] = []
+    coord.trigger = MagicMock(wraps=coord.trigger)
     manager = AlertProviderManager(
         hass=hass,
         providers=[MeteoFranceProvider(
             session, "not-a-real-key", DepartmentResolver(session), utcnow=lambda: now[0],
         )],
-        alert_coordinator=coord,
-        trigger_callback=lambda: notified.append(1),
+        dispatcher=coord,
         polling_interval=60,
         auto_cancel=True,
         min_severity="severe",
@@ -45,8 +44,8 @@ async def test_red_vigilance_at_home_triggers_and_survives_an_outage():
     await manager.async_poll_once()  # still red in the next period
     assert coord.is_active
 
-    # Red becomes orange at 04:00: same alert, no new notification.
+    # Red becomes orange at 04:00: same alert, not triggered again.
     now[0] = datetime(2026, 7, 15, 5, 0, tzinfo=timezone.utc)
     await manager.async_poll_once()
     assert coord.is_active
-    assert notified == [1]
+    coord.trigger.assert_called_once()
