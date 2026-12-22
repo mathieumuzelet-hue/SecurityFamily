@@ -394,12 +394,17 @@ async def test_the_route_server_really_used_is_shown(ha, mode, url, expected) ->
     assert (entry.options["osrm_mode"], entry.options["osrm_url"]) == (expected, url)
 
 
-async def test_voice_engines_are_listed_by_name(ha) -> None:
+async def test_voices_are_listed_by_name(ha) -> None:
     ha.states.async_set("tts.piper", "idle", {"friendly_name": "Piper"})
-    entry = await setup(ha)
+    for service in ("google_translate_say", "speak", "clear_cache"):
+        ha.services.async_register("tts", service, lambda call: None)
+    entry = await setup(ha, {"tts_service": "cloud_say"})
     form = await open_page(ha, entry, "advanced")
     assert choices(form, "tts_service") == [
-        {"value": "auto", "label": "auto"}, {"value": "tts.piper", "label": "Piper"},
+        {"value": "auto", "label": "auto"},  # translated by the frontend
+        {"value": "tts.piper", "label": "Piper"},
+        {"value": "tts.google_translate_say", "label": "tts.google_translate_say"},
+        {"value": "cloud_say", "label": "cloud_say"},  # saved, but gone
     ]
     await submit(ha, form, tts_service="tts.piper")
     assert entry.options["tts_service"] == "tts.piper"
@@ -475,6 +480,9 @@ async def test_every_form_text_exists(ha, name) -> None:
             for selector in result["data_schema"].schema.values():
                 assert not isinstance(selector, (vol.In, type))  # would show raw values
                 if isinstance(selector, SelectSelector):
+                    # With free text, the frontend (seen in 2026.2) shows the raw
+                    # value of the current choice, whatever its label.
+                    assert not selector.config["custom_value"]
                     used.setdefault(selector.config["translation_key"], set()).update(
                         o for o in selector.config["options"] if isinstance(o, str)
                     )

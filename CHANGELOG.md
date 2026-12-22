@@ -12,7 +12,7 @@ language. Nothing has to be done: the saved settings are kept as they are.
   the field and nothing is saved; if the service does not answer, the key is
   saved with a warning.
 - The options menu tells the state of the automatic alerts.
-- Speakers and voice engines are chosen from a list.
+- Speakers and voices (engines and `tts.*_say` services) are chosen from a list.
 - Names and help texts, in French and English, for every option and choice of
   the options and of the first setup.
 

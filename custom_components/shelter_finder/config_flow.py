@@ -419,14 +419,17 @@ class ShelterFinderOptionsFlow(OptionsFlow):
 
     # --------------------------------------------------------------- advanced
     def _voice_selector(self, saved: str) -> SelectSelector:
-        """List the voice engines; a `tts` service can still be typed in."""
+        """List the voices: engines, then the older `tts.*_say` services."""
         names = {DEFAULT_TTS_SERVICE: DEFAULT_TTS_SERVICE}  # translated
         for state in sorted(self.hass.states.async_all("tts"), key=lambda s: s.entity_id):
             names[state.entity_id] = state.name
+        for service in sorted(self.hass.services.async_services().get("tts", {})):
+            if service.endswith("_say"):
+                names[f"tts.{service}"] = f"tts.{service}"
         names.setdefault(saved, saved)
         return SelectSelector(SelectSelectorConfig(
             options=[SelectOptionDict(value=v, label=n) for v, n in names.items()],
-            custom_value=True,
+            # No `custom_value`: the frontend would show the raw value.
             translation_key="tts_service",
             mode=SelectSelectorMode.DROPDOWN,
         ))
