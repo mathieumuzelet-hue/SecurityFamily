@@ -69,7 +69,7 @@ async def advance(hass, freezer, minutes: float) -> None:
 def save_list(hass, age_hours: float, shelters=SHELTERS) -> Path:
     path = Path(hass.config.path(".storage", "shelter_finder_cache.json"))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(shelters), encoding="utf-8")
+    path.write_text(json.dumps({"version": 2, "shelters": shelters}), encoding="utf-8")
     then = dt_util.utcnow().timestamp() - age_hours * 3600
     os.utime(path, (then, then))
     return path
@@ -189,6 +189,22 @@ async def test_an_old_list_is_used_at_once_and_kept_on_failure(
     overpass.side_effect = None
     await advance(ha, freezer, 61)
     assert overpass.await_count > count
+    assert status(ha) == ("up_to_date", 1)
+
+
+async def test_a_list_of_an_older_version_is_downloaded_again_at_once(
+    ha, phones, overpass,
+) -> None:
+    path = save_list(ha, age_hours=1)
+    school = {**SHELTERS[0], "osm_id": "node/2", "shelter_type": "school"}
+    path.write_text(json.dumps([*SHELTERS, school]), encoding="utf-8")
+    gate = hang(overpass)
+    await start(ha)
+    # Without the "shelter" entry, which cannot be checked.
+    assert status(ha) == ("outdated", 1)
+    gate.set()
+    await settle(ha)
+    overpass.assert_awaited()
     assert status(ha) == ("up_to_date", 1)
 
 

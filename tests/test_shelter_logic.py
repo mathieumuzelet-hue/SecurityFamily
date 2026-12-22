@@ -4,6 +4,11 @@ from __future__ import annotations
 
 import pytest
 
+from custom_components.shelter_finder.const import (
+    SHELTER_LABELS_FR,
+    SHELTER_TYPES,
+    THREAT_SHELTER_SCORES,
+)
 from custom_components.shelter_finder.shelter_logic import (
     compute_adaptive_radii,
     deduplicate_shelters,
@@ -85,9 +90,18 @@ def test_merge_pois_first() -> None:
     assert len(merged) == 2
     assert merged[0]["source"] == "manual"
 
+def test_deduplicate_keeps_nearby_places_of_different_types() -> None:
+    shelters = [
+        {"name": "Parc", "latitude": 48.85, "longitude": 2.35, "shelter_type": "open_space"},
+        {"name": "École", "latitude": 48.85001, "longitude": 2.35001, "shelter_type": "school"},
+        {"name": "École bis", "latitude": 48.85002, "longitude": 2.35002, "shelter_type": "school"},
+    ]
+    assert [s["name"] for s in deduplicate_shelters(shelters)] == ["Parc", "École"]
+
+
 def test_merge_deduplicates() -> None:
     osm = [{"osm_id": "node/1", "name": "OSM Shelter", "latitude": 48.85000, "longitude": 2.35000, "shelter_type": "shelter", "source": "osm"}]
-    pois = [{"id": "poi1", "name": "Ma Cave", "latitude": 48.85001, "longitude": 2.35001, "shelter_type": "bunker", "source": "manual"}]
+    pois = [{"id": "poi1", "name": "Ma Cave", "latitude": 48.85001, "longitude": 2.35001, "shelter_type": "shelter", "source": "manual"}]
     merged = merge_shelters_and_pois(osm, pois)
     assert len(merged) == 1
     assert merged[0]["name"] == "Ma Cave"
@@ -112,3 +126,19 @@ def test_rank_shelters_uses_extra_distances_when_provided() -> None:
     # s1 got the overridden long distance
     s1 = next(s for s in ranked if s["id"] == "s1")
     assert s1["distance_m"] == 5000
+
+
+def test_underground_parking_scores() -> None:
+    assert {
+        threat: scores["underground_parking"]
+        for threat, scores in THREAT_SHELTER_SCORES.items()
+    } == {
+        "storm": 6, "earthquake": 1, "attack": 7, "armed_conflict": 9,
+        "flood": 0, "nuclear_chemical": 8,
+    }
+
+
+def test_every_type_has_a_french_label_and_scores() -> None:
+    assert set(SHELTER_LABELS_FR) == set(SHELTER_TYPES)
+    for scores in THREAT_SHELTER_SCORES.values():
+        assert set(scores) == set(SHELTER_TYPES)

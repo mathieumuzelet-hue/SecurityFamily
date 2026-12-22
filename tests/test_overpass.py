@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -11,20 +12,21 @@ import pytest
 
 from custom_components.shelter_finder import overpass
 from custom_components.shelter_finder.cache import ShelterCache
-from custom_components.shelter_finder.const import USER_AGENT
+from custom_components.shelter_finder.const import DEFAULT_OSM_TAGS, USER_AGENT
 from custom_components.shelter_finder.coordinator import ShelterUpdateCoordinator
 from custom_components.shelter_finder.overpass import (
     OverpassClient,
     OverpassError,
     _parse_element,
     build_overpass_query,
+    classify,
 )
 
 SAMPLE_OVERPASS_RESPONSE = {
     "elements": [
-        {"type": "node", "id": 123456, "lat": 48.8566, "lon": 2.3522, "tags": {"amenity": "shelter", "name": "Abri du Parc"}},
+        {"type": "node", "id": 123456, "lat": 48.8566, "lon": 2.3522, "tags": {"amenity": "shelter", "shelter_type": "basic_hut", "name": "Abri du Parc"}},
         {"type": "node", "id": 789012, "lat": 48.8600, "lon": 2.3400, "tags": {"building": "bunker", "name": "Bunker Souterrain"}},
-        {"type": "way", "id": 345678, "center": {"lat": 48.8550, "lon": 2.3480}, "tags": {"railway": "station", "name": "Gare du Nord"}},
+        {"type": "way", "id": 345678, "center": {"lat": 48.8550, "lon": 2.3480}, "tags": {"railway": "station", "station": "subway", "name": "Gare du Nord"}},
     ],
 }
 
@@ -53,17 +55,30 @@ def test_build_overpass_query() -> None:
     tags = ["amenity=shelter", "building=bunker"]
     query = build_overpass_query(48.85, 2.35, 2000, tags)
     assert "around:2000,48.85,2.35" in query
-    assert 'node["amenity"="shelter"]' in query
-    assert 'way["amenity"="shelter"]' in query
-    assert 'node["building"="bunker"]' in query
+    assert 'nwr["amenity"="shelter"](around:2000,48.85,2.35);' in query
+    assert 'nwr["building"="bunker"](around:2000,48.85,2.35);' in query
     assert "[out:json]" in query
-    assert "out center;" in query
+    assert query.endswith("out bb;")
 
 def test_build_overpass_query_wildcard() -> None:
     tags = ["shelter_type=*"]
     query = build_overpass_query(48.85, 2.35, 2000, tags)
-    assert 'node["shelter_type"]' in query
-    assert 'way["shelter_type"]' in query
+    assert 'nwr["shelter_type"](' in query
+
+
+def test_build_overpass_query_two_conditions() -> None:
+    query = build_overpass_query(48.85, 2.35, 2000, ["amenity=parking&parking=underground"])
+    assert 'nwr["amenity"="parking"]["parking"="underground"](around:2000,48.85,2.35);' in query
+
+
+def test_default_tags_are_queried() -> None:
+    query = build_overpass_query(48.85, 2.35, 2000, DEFAULT_OSM_TAGS)
+    for part in (
+        '["military"="bunker"]', '["amenity"="parking"]["parking"="underground"]',
+        '["amenity"="hospital"]', '["amenity"="townhall"]',
+        '["leisure"="park"]', '["leisure"="pitch"]',
+    ):
+        assert f"nwr{part}(" in query
 
 @pytest.mark.asyncio
 async def test_fetch_shelters_success() -> None:
@@ -91,7 +106,7 @@ async def test_fetch_shelters_empty_response() -> None:
     assert shelters == []
 
 def test_parse_element_node() -> None:
-    element = {"type": "node", "id": 123, "lat": 48.85, "lon": 2.35, "tags": {"amenity": "shelter", "name": "Test Shelter"}}
+    element = {"type": "node", "id": 123, "lat": 48.85, "lon": 2.35, "tags": {"amenity": "shelter", "shelter_type": "weather_shelter", "name": "Test Shelter"}}
     result = _parse_element(element)
     assert result is not None
     assert result["osm_id"] == "node/123"
@@ -103,7 +118,152 @@ def test_parse_element_no_name() -> None:
     element = {"type": "node", "id": 456, "lat": 48.86, "lon": 2.36, "tags": {"building": "bunker"}}
     result = _parse_element(element)
     assert result is not None
-    assert result["name"] == "bunker"
+    assert result["name"] == "Bunker"
+
+
+# --- v0.7.0: only places that can really shelter ----------------------------
+
+STATION = {"railway": "station"}
+BUNKER = {"building": "bunker"}
+PARKING = {"amenity": "parking", "parking": "underground"}
+PITCH = {"leisure": "pitch"}
+
+
+@pytest.mark.parametrize(("tags", "expected"), [
+    (STATION, None),
+    (STATION | {"station": "subway"}, "subway"),
+    (STATION | {"subway": "yes"}, "subway"),
+    (STATION | {"location": "underground"}, "subway"),
+    (STATION | {"layer": "-2"}, "subway"),
+    ({"station": "subway"}, "subway"),
+    ({"station": "subway", "layer": "1"}, None),
+    ({"station": "subway", "location": "overground"}, None),
+    ({"station": "subway", "location": "elevated"}, None),
+    ({"station": "subway", "location": "surface"}, None),
+    ({"station": "subway", "bridge": "yes"}, None),
+    (STATION | {"layer": "-1;0"}, None),
+    (STATION | {"layer": "abc"}, None),
+    ({"amenity": "shelter"}, None),
+    ({"amenity": "shelter", "shelter_type": "public_transport"}, None),
+    ({"amenity": "shelter", "shelter_type": "picnic_shelter"}, None),
+    ({"amenity": "shelter", "shelter_type": "gazebo"}, None),
+    ({"amenity": "shelter", "shelter_type": "basic_hut"}, "shelter"),
+    ({"amenity": "shelter", "shelter_type": "weather_shelter"}, "shelter"),
+    (BUNKER, "bunker"),
+    ({"military": "bunker"}, "bunker"),
+    (BUNKER | {"ruins": "yes"}, None),
+    (BUNKER | {"abandoned": "yes"}, None),
+    (BUNKER | {"disused": "yes"}, None),
+    (BUNKER | {"historic": "ruins"}, None),
+    ({"amenity": "school", "ruins": "yes"}, None),
+    ({"amenity": "place_of_worship", "building": "ruins"}, None),
+    ({"amenity": "townhall"}, "civic"),
+    ({"building": "civic"}, "civic"),
+    ({"amenity": "hospital"}, "hospital"),
+    ({"building": "hospital"}, "hospital"),
+    (PARKING, "underground_parking"),
+    (PARKING | {"access": "private"}, None),
+    (PARKING | {"access": "no"}, None),
+    (PARKING | {"access": "permit"}, None),
+    (PARKING | {"access": "residents"}, None),
+    ({"amenity": "parking"}, None),
+    ({"amenity": "parking", "parking": "surface"}, None),
+    ({"leisure": "park"}, "open_space"),
+    (PITCH, "open_space"),
+    (PITCH | {"indoor": "yes"}, None),
+    (PITCH | {"covered": "yes"}, None),
+    (PITCH | {"building": "yes"}, None),
+    ({"amenity": "school", "access": "private"}, None),
+    ({"amenity": "school", "access": "no"}, None),
+    ({"amenity": "school", "building": "civic"}, "school"),
+    ({"building": "school"}, "school"),
+    ({"amenity": "place_of_worship"}, "worship"),
+    ({"building": "government"}, "government"),
+    ({"leisure": "sports_centre"}, "sports"),
+    ({"amenity": "police"}, "police"),
+    ({"amenity": "shelter", "building": "bunker"}, "bunker"),
+    ({"amenity": "pharmacy"}, None),
+    ({}, None),
+])
+def test_classify(tags, expected) -> None:
+    assert classify(tags) == expected
+
+
+def _bounds(height_m: float, width_m: float) -> dict[str, float]:
+    """Bounds of roughly that size around the reference point."""
+    dlat = height_m / 111_195
+    dlon = width_m / (111_195 * math.cos(math.radians(48.85)))
+    return {"minlat": 48.85, "minlon": 2.35, "maxlat": 48.85 + dlat, "maxlon": 2.35 + dlon}
+
+
+PARK = {"leisure": "park"}
+SCHOOL = {"amenity": "school"}
+
+
+@pytest.mark.parametrize("element_type", ["way", "relation"])
+def test_position_is_the_middle_of_the_bounds(element_type) -> None:
+    result = _parse_element({
+        "type": element_type, "id": 1, "tags": SCHOOL,
+        "bounds": {"minlat": 48.0, "minlon": 2.0, "maxlat": 49.0, "maxlon": 3.0},
+    })
+    assert (result["latitude"], result["longitude"]) == (48.5, 2.5)
+    assert result["osm_id"] == f"{element_type}/1"
+    assert result["name"] == "École"
+
+
+def test_center_is_used_if_present() -> None:
+    result = _parse_element({
+        "type": "relation", "id": 1, "tags": SCHOOL,
+        "center": {"lat": 48.1, "lon": 2.1},
+        "bounds": {"minlat": 48.0, "minlon": 2.0, "maxlat": 49.0, "maxlon": 3.0},
+    })
+    assert (result["latitude"], result["longitude"]) == (48.1, 2.1)
+
+
+def test_no_position_no_place() -> None:
+    assert _parse_element({"type": "way", "id": 1, "tags": SCHOOL}) is None
+    assert _parse_element({"type": "node", "id": 1, "tags": SCHOOL}) is None
+
+
+@pytest.mark.parametrize(("height", "width", "kept"), [
+    (60, 60, True), (40, 200, False), (200, 40, False),
+])
+def test_open_space_must_be_large_enough(height, width, kept) -> None:
+    result = _parse_element(
+        {"type": "way", "id": 1, "tags": PARK, "bounds": _bounds(height, width)},
+    )
+    assert (result is not None) is kept
+
+
+@pytest.mark.parametrize("element", [
+    {"type": "node", "id": 1, "lat": 48.85, "lon": 2.35, "tags": PARK},
+    {"type": "way", "id": 1, "center": {"lat": 48.85, "lon": 2.35}, "tags": PARK},
+])
+def test_open_space_of_unknown_size_is_dropped(element) -> None:
+    assert _parse_element(element) is None
+
+
+CUSTOM_ANSWER = {"elements": [
+    {"type": "node", "id": 1, "lat": 48.85, "lon": 2.35, "tags": {"railway": "station"}},
+    {"type": "node", "id": 2, "lat": 48.86, "lon": 2.35, "tags": {"amenity": "school", "access": "private"}},
+    {"type": "node", "id": 3, "lat": 48.87, "lon": 2.35, "tags": PARK},
+    {"type": "node", "id": 4, "lat": 48.88, "lon": 2.35, "tags": {"amenity": "pharmacy"}},
+]}
+
+
+async def _fetch(tags) -> list[str]:
+    session = MagicMock()
+    session.post = MagicMock(return_value=MockResponse(CUSTOM_ANSWER))
+    client = OverpassClient(session=session, tags=tags)
+    return [s["shelter_type"] for s in await client.fetch_shelters(48.85, 2.35, 2000)]
+
+
+async def test_default_tags_drop_unusable_places() -> None:
+    assert await _fetch(None) == []
+
+
+async def test_custom_tags_keep_everything() -> None:
+    assert await _fetch(["amenity=pharmacy"]) == ["shelter", "shelter", "open_space", "shelter"]
 
 
 # --- v0.6.6: error pages must never be mistaken for "no shelters" -----------

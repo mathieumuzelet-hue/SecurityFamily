@@ -59,10 +59,14 @@ def compute_adaptive_radii(base_radius: int, max_radius: int, found_count: int, 
 
 
 def deduplicate_shelters(shelters: list[dict[str, Any]], threshold_m: float = 50.0) -> list[dict[str, Any]]:
+    """Drop the places of the same type that are next to one already kept."""
     result: list[dict[str, Any]] = []
     for shelter in shelters:
         is_dup = False
         for existing in result:
+            # A park must not erase the school next to it.
+            if shelter.get("shelter_type") != existing.get("shelter_type"):
+                continue
             dist = _haversine_distance(shelter["latitude"], shelter["longitude"], existing["latitude"], existing["longitude"])
             if dist < threshold_m:
                 is_dup = True

@@ -8,7 +8,14 @@ from typing import Any
 
 import aiohttp
 
-from .const import DEFAULT_OSM_TAGS, DEFAULT_OVERPASS_URL, OSM_TAG_TO_SHELTER_TYPE, USER_AGENT
+from .const import (
+    DEFAULT_OSM_TAGS,
+    DEFAULT_OVERPASS_URL,
+    MIN_OPEN_SPACE_M,
+    SHELTER_LABELS_FR,
+    USER_AGENT,
+)
+from .shelter_logic import _haversine_distance
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -16,45 +23,150 @@ _LOGGER = logging.getLogger(__name__)
 def build_overpass_query(lat: float, lon: float, radius: int, tags: list[str]) -> str:
     union_parts = []
     for tag in tags:
-        key, _, value = tag.partition("=")
-        if value == "*" or value == "":
-            filter_str = f'["{key}"]'
-        else:
-            filter_str = f'["{key}"="{value}"]'
-        around = f"(around:{radius},{lat},{lon})"
-        union_parts.append(f"  node{filter_str}{around};")
-        union_parts.append(f"  way{filter_str}{around};")
+        filters = ""
+        for condition in tag.split("&"):
+            key, _, value = condition.strip().partition("=")
+            if not key:
+                continue
+            if value == "*" or value == "":
+                filters += f'["{key}"]'
+            else:
+                filters += f'["{key}"="{value}"]'
+        # Without any filter the query would return everything around.
+        if filters:
+            union_parts.append(f"  nwr{filters}(around:{radius},{lat},{lon});")
     union_body = "\n".join(union_parts)
-    return f"[out:json][timeout:25];\n(\n{union_body}\n);\nout center;"
+    # "bb": the bounds give a position and a size to ways and relations.
+    return f"[out:json][timeout:25];\n(\n{union_body}\n);\nout bb;"
 
 
-def _determine_shelter_type(tags: dict[str, str]) -> str:
-    for osm_tag, shelter_type in OSM_TAG_TO_SHELTER_TYPE.items():
-        key, _, value = osm_tag.partition("=")
-        if key in tags and (value == "*" or tags[key] == value):
-            return shelter_type
-    return "shelter"
+def _is_underground_station(tags: dict[str, str]) -> bool:
+    location = tags.get("location")
+    if location in ("overground", "elevated", "surface") or tags.get("bridge") == "yes":
+        return False
+    try:
+        layer = int(tags.get("layer", ""))
+    except ValueError:
+        layer = 0  # missing or unreadable: proves nothing either way
+    if layer > 0:
+        return False
+    return (
+        tags.get("station") == "subway"
+        or tags.get("subway") == "yes"
+        or location == "underground"
+        or layer < 0
+    )
 
 
-def _parse_element(element: dict[str, Any]) -> dict[str, Any] | None:
+def classify(tags: dict[str, str]) -> str | None:
+    """Return the shelter type of an OSM element, None if it is not usable.
+
+    When in doubt a place is refused: better none than a dangerous one.
+    """
+    access = tags.get("access")
+    if access in ("private", "no"):
+        return None
+    if (
+        any(tags.get(key) == "yes" for key in ("ruins", "abandoned", "disused"))
+        or tags.get("historic") == "ruins"
+        or tags.get("building") == "ruins"
+    ):
+        return None
+
+    amenity = tags.get("amenity")
+    building = tags.get("building")
+    leisure = tags.get("leisure")
+
+    # The order matters for places with several tags: the most solid first.
+    if building == "bunker" or tags.get("military") == "bunker":
+        return "bunker"
+    if (
+        tags.get("railway") == "station" or tags.get("station") == "subway"
+    ) and _is_underground_station(tags):
+        return "subway"
+    if (
+        amenity == "parking"
+        and tags.get("parking") == "underground"
+        and access not in ("permit", "residents")
+    ):
+        return "underground_parking"
+    if amenity == "hospital" or building == "hospital":
+        return "hospital"
+    if amenity == "school" or building == "school":
+        return "school"
+    if amenity == "police":
+        return "police"
+    if amenity == "place_of_worship":
+        return "worship"
+    if amenity == "townhall" or building == "civic":
+        return "civic"
+    if building == "government":
+        return "government"
+    if leisure == "sports_centre":
+        return "sports"
+    if amenity == "shelter" and tags.get("shelter_type") in ("basic_hut", "weather_shelter"):
+        return "shelter"
+    if leisure == "park":
+        return "open_space"
+    if (
+        leisure == "pitch"
+        and tags.get("indoor") != "yes"
+        and tags.get("covered") != "yes"
+        and building in (None, "no")
+    ):
+        return "open_space"
+    return None
+
+
+def _position(element: dict[str, Any]) -> tuple[float, float] | None:
+    """A node has a position; ways and relations have bounds or a center."""
+    point = element if element.get("type", "node") == "node" else element.get("center")
+    if point is not None:
+        lat, lon = point.get("lat"), point.get("lon")
+        return None if lat is None or lon is None else (lat, lon)
+    bounds = element.get("bounds")
+    if not bounds:
+        return None
+    return (
+        (bounds["minlat"] + bounds["maxlat"]) / 2,
+        (bounds["minlon"] + bounds["maxlon"]) / 2,
+    )
+
+
+def _is_large_enough(bounds: dict[str, float] | None) -> bool:
+    if not bounds:
+        return False
+    south, west = bounds["minlat"], bounds["minlon"]
+    north, east = bounds["maxlat"], bounds["maxlon"]
+    middle = (south + north) / 2
+    return (
+        _haversine_distance(south, west, north, west) >= MIN_OPEN_SPACE_M
+        and _haversine_distance(middle, west, middle, east) >= MIN_OPEN_SPACE_M
+    )
+
+
+def _parse_element(element: dict[str, Any], custom_tags: bool = False) -> dict[str, Any] | None:
+    """Return the shelter made of an OSM element, None to leave it out.
+
+    With the user's own tags, what they asked for is all kept.
+    """
     tags = element.get("tags", {})
     element_type = element.get("type", "node")
     element_id = element.get("id", 0)
-    if element_type == "node":
-        lat = element.get("lat")
-        lon = element.get("lon")
-    elif element_type == "way" and "center" in element:
-        lat = element["center"].get("lat")
-        lon = element["center"].get("lon")
-    else:
+    position = _position(element)
+    if position is None:
         return None
-    if lat is None or lon is None:
+    shelter_type = classify(tags)
+    if custom_tags:
+        shelter_type = shelter_type or "shelter"
+    elif shelter_type is None or (
+        shelter_type == "open_space" and not _is_large_enough(element.get("bounds"))
+    ):
         return None
-    shelter_type = _determine_shelter_type(tags)
-    name = tags.get("name", shelter_type)
+    lat, lon = position
     return {
         "osm_id": f"{element_type}/{element_id}",
-        "name": name,
+        "name": tags.get("name", SHELTER_LABELS_FR[shelter_type]),
         "latitude": lat,
         "longitude": lon,
         "shelter_type": shelter_type,
@@ -106,6 +218,7 @@ class OverpassClient:
         self._session = session
         self._url = url
         self._tags = tags or DEFAULT_OSM_TAGS
+        self._custom_tags = bool(tags)
 
     async def fetch_shelters(self, lat: float, lon: float, radius: int) -> list[dict[str, Any]]:
         query = build_overpass_query(lat, lon, radius, self._tags)
@@ -137,7 +250,7 @@ class OverpassClient:
         elements = _extract_elements(data)
         shelters = []
         for element in elements:
-            parsed = _parse_element(element)
+            parsed = _parse_element(element, self._custom_tags)
             if parsed is not None:
                 shelters.append(parsed)
         return shelters
