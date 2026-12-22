@@ -2,6 +2,38 @@
 
 All notable changes to Shelter Finder are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+Simple options (0.6.8). The options are now a menu of four pages in plain
+language. Nothing has to be done: the saved settings are kept as they are.
+
+### Added
+- The Météo-France key is checked when it is saved. A refused key is reported on
+  the field and nothing is saved; if the service does not answer, the key is
+  saved with a warning.
+- The options menu tells the state of the automatic alerts.
+- Speakers and voice engines are chosen from a list.
+- Names and help texts, in French and English, for every option and choice of
+  the options and of the first setup.
+
+### Changed
+- The options are four independent pages (automatic alerts, phones and speakers,
+  shelter search, advanced settings), each saved on its own, instead of four
+  forms in a row.
+- Distances are entered in kilometers and the volume in percent. They are still
+  stored in meters and from 0 to 1.
+- Two alert levels are offered: orange or red, and red only. `minor` and
+  `moderate` are kept, and shown, on the installs that use them.
+- Météo-France alerts can no longer be turned on without a key.
+- The route server shown is the one really used, whatever mode was saved.
+
+### Fixed
+- Saving the options no longer drops the settings that the forms do not show.
+- Changing between walking and driving stores the matching public route server at
+  once. A personal server is never replaced by this change.
+- An address typed for a personal route server or Overpass is checked.
+- A clear message when Shelter Finder is already set up.
+
 ## [0.6.7] — 2026-12-22
 
 Alert chain. **Up to version 0.6.6, the alert and drill buttons and the webhook
