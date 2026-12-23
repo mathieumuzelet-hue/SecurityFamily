@@ -2,6 +2,19 @@
 
 All notable changes to Shelter Finder are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+The followed people can be changed after the first setup.
+
+### Added
+- "People to protect" in the options, first page of the menu. At least one person
+  is needed. The shelters around an added person are searched at the next update
+  of the list, or at once with `shelter_finder.refresh_shelters`.
+
+### Changed
+- The three sensors of a person who is no longer followed are deleted. Those of
+  the others keep their names and settings.
+
 ## [0.7.0] — 2026-12-22
 
 Places suited to the danger: without an alert, the map shows the

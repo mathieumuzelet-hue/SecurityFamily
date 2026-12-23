@@ -39,16 +39,28 @@
         "title": "Shelter Finder",
         "description": "{status}\n\nChoose what you want to set up. Each page is saved separately.",
         "menu_options": {
+          "persons": "People to protect",
           "alerts": "Automatic alerts",
           "devices": "Phones and speakers",
           "search": "Shelter search",
           "advanced": "Advanced settings"
         },
         "menu_option_descriptions": {
+          "persons": "Choose who is followed and warned.",
           "alerts": "Be warned by Météo-France when there is a danger.",
           "devices": "Reminders on the phones and voice announcements.",
           "search": "How far to search, on foot or by car.",
           "advanced": "Technical settings, to change only if needed."
+        }
+      },
+      "persons": {
+        "title": "People to protect",
+        "description": "Who should be followed and warned during an alert? Any change ends the alert in progress.",
+        "data": {
+          "persons": "People"
+        },
+        "data_description": {
+          "persons": "Each person needs a phone linked in Home Assistant to be warned. For someone you add, shelters nearby are searched at the next update of the list, usually within a day."
         }
       },
       "alerts": {
@@ -139,7 +151,8 @@
       "invalid_url": "Invalid address. It must start with http or https.",
       "osrm_url_required": "Enter the address of your own server, starting with http or https, or choose the public server.",
       "osrm_url_unused": "To use this address, choose \"Mine\" just above. Otherwise, empty this field.",
-      "threats_required": "Choose at least one danger."
+      "threats_required": "Choose at least one danger.",
+      "persons_required": "Choose at least one person."
     }
   },
   "selector": {

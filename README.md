@@ -144,7 +144,7 @@ Redémarrer HA, puis ajouter l'intégration via Paramètres.
 
 ### Install initial (2 étapes)
 
-1. **Personnes & Rayon** — sélectionner les entités `person.*` à suivre, fixer la distance de recherche (km)
+1. **Personnes & Rayon** — sélectionner les entités `person.*` à suivre (modifiable ensuite dans les options), fixer la distance de recherche (km)
 2. **Menaces** — cocher les types de menaces à activer (modifiable ensuite dans les options), choisir le mode de transport par défaut
 
 ### Options
@@ -153,12 +153,17 @@ Redémarrer HA, puis ajouter l'intégration via Paramètres.
 
 | Page | Contenu |
 |---|---|
+| **Personnes à protéger** | Personnes suivies et prévenues (au moins une). Chacune doit avoir [son téléphone relié](#relier-chaque-téléphone-à-sa-personne). Les capteurs d'une personne retirée sont supprimés. |
 | **Alertes automatiques** | Alertes Météo-France, clé, vigilance orange ou rouge, fin automatique de l'alerte |
 | **Téléphones et enceintes** | Temps entre deux relances et nombre maximum (0 = aucune), annonces vocales, enceintes, volume |
 | **Recherche d'abris** | Dangers à prendre en compte (au moins un), distance (en km), recherche élargie, trajet réel, à pied ou en voiture |
 | **Réglages avancés** | Département, fréquence de vérification (30 à 300 s), conservation de la liste des abris, moteur vocal, serveur d'itinéraires, serveur Overpass, étiquettes OpenStreetMap. Les valeurs par défaut conviennent à presque tous les foyers. |
 
-Les changements d'options s'appliquent aussitôt, sans redémarrage. Seule exception : la distance de recherche et les étiquettes OpenStreetMap comptent à partir de la prochaine mise à jour de la liste des abris (toutes les 24 heures par défaut, ou tout de suite avec le service `shelter_finder.refresh_shelters`).
+Les changements d'options s'appliquent aussitôt, sans redémarrage. Seule exception : la distance de recherche, les étiquettes OpenStreetMap et les abris autour d'une personne ajoutée comptent à partir de la prochaine mise à jour de la liste des abris (toutes les 24 heures par défaut, ou tout de suite avec le service `shelter_finder.refresh_shelters`).
+
+Une personne ajoutée ou retirée ici ne l'est pas sur la [carte](#carte-lovelace) : modifiez aussi la liste `entities` de la carte.
+
+_**Options:** in **Settings → Devices & services → Shelter Finder → Configure**, the page **People to protect** changes who is followed and warned (at least one person, each with a linked phone). The sensors of a removed person are deleted. The shelters around an added person are searched at the next update of the list, or at once with the `shelter_finder.refresh_shelters` service. The people shown on the map card are chosen in the card itself (`entities`)._
 
 ---
 

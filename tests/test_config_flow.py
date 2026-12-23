@@ -28,7 +28,8 @@ from tests.fakes import FakeResponse, FakeSession, geo, vigilance
 from tests.test_setup_entry import PKG, ha, overpass, setup  # noqa: F401
 
 KEY = "not-a-real-key"
-PAGES = ["alerts", "devices", "search", "advanced"]
+PAGES = ["persons", "alerts", "devices", "search", "advanced"]
+PEOPLE = ["person.alice", "person.gone"]
 FOLDER = Path(__file__).parents[1] / "custom_components" / DOMAIN
 OWN_OSRM = "http://osrm.local:5000/"
 
@@ -113,8 +114,8 @@ async def edit(hass, entry, page: str, clear: tuple[str, ...] = (), **changes):
 @pytest.mark.parametrize("page", PAGES)
 @pytest.mark.parametrize("severity", SEVERITY_LEVELS)
 async def test_saving_an_untouched_page_changes_nothing(ha, meteo, page, severity) -> None:
-    saved = {**SAVED, "provider_min_severity": severity}
-    entry = await setup(ha, saved)
+    saved = {**SAVED, "provider_min_severity": severity, "persons": PEOPLE}
+    entry = await setup(ha, saved, data={})
     result = await edit(ha, entry, page)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert dict(entry.options) == saved
@@ -124,16 +125,16 @@ async def test_saving_an_untouched_page_changes_nothing(ha, meteo, page, severit
 async def test_values_outside_of_the_range_do_not_block_the_page(ha, meteo, page) -> None:
     saved = {
         **SAVED, "search_radius": 100, "cache_ttl": 500, "provider_poll_interval": 5,
-        "re_notification_interval": 90, "max_re_notifications": 40,
+        "re_notification_interval": 90, "max_re_notifications": 40, "persons": PEOPLE,
     }
-    entry = await setup(ha, saved)
+    entry = await setup(ha, saved, data={})
     await edit(ha, entry, page)
     assert dict(entry.options) == saved
 
 
 @pytest.mark.parametrize("page", PAGES)
 async def test_every_page_works_without_any_option(ha, meteo, page) -> None:
-    entry = await setup(ha)
+    entry = await setup(ha, data={"persons": PEOPLE})
     assert (await edit(ha, entry, page))["type"] is FlowResultType.CREATE_ENTRY
     assert None not in entry.options.values()
     assert ha.data[DOMAIN][entry.entry_id]["coordinator"].search_radius == 2000
@@ -189,6 +190,35 @@ async def test_menu_uses_what_the_source_answered(ha, freezer, answer, expected)
         # Not running: nothing is known any more.
         await ha.config_entries.async_unload(entry.entry_id)
         assert "pas encore de réponse" in await status(ha, entry)
+
+
+# --- followed people ----------------------------------------------------------
+
+async def test_the_people_are_those_of_the_first_setup_then_of_the_options(ha) -> None:
+    ha.states.async_set("person.new", "home")  # not followed: must not be suggested
+    entry = await setup(ha, {"cache_ttl": 5}, data={"persons": PEOPLE, "language": "fr"})
+    form = await open_page(ha, entry, "persons")
+    assert shown(form) == {"persons": PEOPLE}
+    result = await submit(ha, form, persons=["person.new"])
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert dict(entry.options) == {"cache_ttl": 5, "persons": ["person.new"]}
+    assert dict(entry.data) == {"persons": PEOPLE, "language": "fr"}
+    assert shown(await open_page(ha, entry, "persons")) == {"persons": ["person.new"]}
+
+
+@pytest.mark.parametrize("typed", [{}, {"persons": []}])
+async def test_at_least_one_person_is_needed(ha, typed) -> None:
+    entry = await setup(ha, {"cache_ttl": 5}, data={"persons": PEOPLE})
+    form = await open_page(ha, entry, "persons")
+    for _ in range(2):  # insisting changes nothing
+        form = await ha.config_entries.options.async_configure(form["flow_id"], typed)
+        assert (form["type"], form["step_id"]) == (FlowResultType.FORM, "persons")
+        assert form["errors"] == {"persons": "persons_required"}
+        assert shown(form) == {"persons": []}  # the old choice does not come back
+        assert dict(entry.options) == {"cache_ttl": 5}
+    # The same form can then be corrected.
+    await submit(ha, form, persons=["person.alice"])
+    assert dict(entry.options) == {"cache_ttl": 5, "persons": ["person.alice"]}
 
 
 # --- automatic alerts ---------------------------------------------------------

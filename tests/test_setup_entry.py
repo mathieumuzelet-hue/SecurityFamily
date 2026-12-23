@@ -9,8 +9,13 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
-from pytest_homeassistant_custom_component.common import MockConfigEntry, mock_component
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_capture_events,
+    mock_component,
+)
 
 from custom_components.shelter_finder.const import (
     CONF_OSRM_ENABLED,
@@ -51,10 +56,11 @@ def ha(hass, enable_custom_integrations, overpass, tmp_path):
         yield hass
 
 
-async def setup(hass, options=None) -> MockConfigEntry:
+async def setup(hass, options=None, data=None) -> MockConfigEntry:
     options = dict(options or {})
-    # Saved by the first setup, never in the options: the sensors need it there.
-    data = {CONF_PERSONS: options.pop(CONF_PERSONS, [])}
+    if data is None:
+        # As after the first setup: the people are not in the options yet.
+        data = {CONF_PERSONS: options.pop(CONF_PERSONS, [])}
     entry = MockConfigEntry(domain=DOMAIN, data=data, options=options)
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
@@ -204,3 +210,77 @@ async def test_a_failed_setup_leaves_no_listener(ha) -> None:
     await ha.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
     assert len(entry.update_listeners) == 1
+
+
+# --- followed people -----------------------------------------------------------
+
+def person_sensors(name: str) -> set[str]:
+    return {f"{DOMAIN}_{name}_{kind}" for kind in ("nearest", "distance", "eta")}
+
+
+def registered(hass, entry) -> dict[str, str]:
+    """The entity ids of the entry, by unique id."""
+    entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    return {e.unique_id: e.entity_id for e in entities}
+
+
+async def test_people_of_the_options_win_over_the_first_setup(ha) -> None:
+    entry = await setup(
+        ha, {CONF_PERSONS: ["person.bob"]}, data={CONF_PERSONS: ["person.alice"]},
+    )
+    ids = set(registered(ha, entry))
+    assert person_sensors("bob") <= ids
+    assert not person_sensors("alice") & ids
+    data = ha.data[DOMAIN][entry.entry_id]
+    assert data["coordinator"].persons == data["alert_coordinator"].persons == ["person.bob"]
+
+
+async def test_changing_the_people_only_touches_their_sensors(ha) -> None:
+    # Names that contain one another, or look like the end of a unique id.
+    kept = ["person.anna", "person.bob_shelter", "person.ann_nearest"]
+    entry = await setup(ha, data={CONF_PERSONS: ["person.ann", "person.bob", *kept]})
+    registry = er.async_get(ha)
+    renamed = {
+        f"{DOMAIN}_anna_eta": "sensor.my_own_name", f"{DOMAIN}_alert_type": "sensor.my_alert",
+    }
+    for unique_id, entity_id in renamed.items():
+        registry.async_update_entity(registered(ha, entry)[unique_id], new_entity_id=entity_id)
+    other = registry.async_get_or_create("sensor", "other", f"{DOMAIN}_ann_eta")
+    await ha.async_block_till_done()
+    before = registered(ha, entry)
+    removed = person_sensors("ann") | person_sensors("bob")
+    assert removed <= set(before)
+    # Home Assistant gives its name back to an entity deleted then created again:
+    # only the events tell that nothing else was deleted, even for a moment.
+    events = async_capture_events(ha, er.EVENT_ENTITY_REGISTRY_UPDATED)
+
+    options = ha.config_entries.options
+    menu = await options.async_init(entry.entry_id)
+    form = await options.async_configure(menu["flow_id"], {"next_step_id": "persons"})
+    await options.async_configure(form["flow_id"], {CONF_PERSONS: [*kept, "person.carl"]})
+    await ha.async_block_till_done(wait_background_tasks=True)
+
+    deleted = {e.data["entity_id"] for e in events if e.data["action"] == "remove"}
+    assert deleted == {before[unique_id] for unique_id in removed}
+    after = registered(ha, entry)
+    assert set(after) == set(before) - removed | person_sensors("carl")
+    assert {k: v for k, v in after.items() if k in before} == {
+        k: v for k, v in before.items() if k not in removed
+    }
+    assert renamed.items() <= after.items()
+    assert all(ha.states.get(before[unique_id]) is None for unique_id in removed)
+    # Really provided by the integration, not left over from the last run.
+    for entity_id in after.values():
+        assert "restored" not in ha.states.get(entity_id).attributes
+    assert registry.async_get(other.entity_id) is not None
+
+
+async def test_a_followed_person_missing_from_home_assistant_keeps_the_sensors(ha) -> None:
+    ha.states.async_set("person.alice", "home")
+    entry = await setup(ha, {CONF_PERSONS: ["person.alice"]})
+    before = registered(ha, entry)
+    assert person_sensors("alice") <= set(before)
+    ha.states.async_remove("person.alice")
+    await ha.config_entries.async_reload(entry.entry_id)
+    await ha.async_block_till_done(wait_background_tasks=True)
+    assert registered(ha, entry) == before
