@@ -8,12 +8,20 @@ The followed people can be changed after the first setup.
 
 ### Added
 - "People to protect" in the options, first page of the menu. At least one person
-  is needed. The shelters around an added person are searched at the next update
-  of the list, or at once with `shelter_finder.refresh_shelters`.
+  is needed.
+- The shelters around an added person are searched right away, or as soon as
+  their position is known. It can take a few minutes; the previous list stays in
+  use meanwhile, and after a failure.
 
 ### Changed
 - The three sensors of a person who is no longer followed are deleted. Those of
   the others keep their names and settings.
+- The `shelter_list` attribute of `binary_sensor.alert` is `outdated` during any
+  replacement of the list, no longer only when the list is too old.
+
+### Upgrading
+- The shelter list is downloaded once more, in the background: the saved one does
+  not tell around whom it was downloaded.
 
 ## [0.7.0] — 2026-12-22
 

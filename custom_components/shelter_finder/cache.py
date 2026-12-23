@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -47,9 +48,12 @@ class ShelterCache:
             return True  # load_stale reports it, and it is downloaded again
         return not isinstance(data, list)  # an old file is replaced at once
 
-    def save(self, shelters: list[dict[str, Any]]) -> None:
+    def save(self, shelters: list[dict[str, Any]], persons: Iterable[str] = ()) -> None:
+        """Save the list, and the people it was downloaded around."""
         self._storage_dir.mkdir(parents=True, exist_ok=True)
-        content = {"version": CACHE_VERSION, "shelters": shelters}
+        content = {
+            "version": CACHE_VERSION, "shelters": shelters, "persons": sorted(persons),
+        }
         self._cache_file.write_text(json.dumps(content, ensure_ascii=False), encoding="utf-8")
 
     def load(self) -> list[dict[str, Any]]:
@@ -80,6 +84,22 @@ class ShelterCache:
             return None
         shelters = data.get("shelters")
         return shelters if isinstance(shelters, list) else None
+
+    def load_covered(self) -> set[str]:
+        """Return the people the list was downloaded around, if it says so.
+
+        Version 0.7.0 did not: its list is used, but covers nobody.
+        """
+        try:
+            data = json.loads(self._cache_file.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            return set()
+        if not isinstance(data, dict) or data.get("version") != CACHE_VERSION:
+            return set()
+        persons = data.get("persons")
+        if not isinstance(persons, list) or not all(isinstance(p, str) for p in persons):
+            return set()
+        return set(persons)
 
     def save_pois(self, pois: list[dict[str, Any]]) -> None:
         self._storage_dir.mkdir(parents=True, exist_ok=True)

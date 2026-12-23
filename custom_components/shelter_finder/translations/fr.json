@@ -60,7 +60,7 @@
           "persons": "Personnes"
         },
         "data_description": {
-          "persons": "Chaque personne doit avoir son téléphone relié dans Home Assistant pour être prévenue. Pour une personne ajoutée, les abris proches sont cherchés à la prochaine mise à jour de la liste, en général dans la journée."
+          "persons": "Chaque personne doit avoir son téléphone relié dans Home Assistant pour être prévenue. Pour une personne ajoutée, les abris proches sont cherchés tout de suite. Cela peut prendre quelques minutes."
         }
       },
       "alerts": {

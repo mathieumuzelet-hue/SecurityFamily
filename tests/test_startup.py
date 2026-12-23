@@ -66,10 +66,14 @@ async def advance(hass, freezer, minutes: float) -> None:
     await settle(hass)
 
 
-def save_list(hass, age_hours: float, shelters=SHELTERS) -> Path:
+def save_list(hass, age_hours: float, shelters=SHELTERS, persons=(ALICE, BOB)) -> Path:
+    """Save a list as if downloaded around `persons`; None as version 0.7.0 did."""
     path = Path(hass.config.path(".storage", "shelter_finder_cache.json"))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"version": 2, "shelters": shelters}), encoding="utf-8")
+    content = {"version": 2, "shelters": shelters}
+    if persons is not None:
+        content["persons"] = list(persons)
+    path.write_text(json.dumps(content), encoding="utf-8")
     then = dt_util.utcnow().timestamp() - age_hours * 3600
     os.utime(path, (then, then))
     return path
@@ -85,6 +89,15 @@ def hang(overpass) -> asyncio.Event:
 
     overpass.side_effect = _fetch
     return gate
+
+
+async def called(overpass) -> None:
+    """Wait for a request to Overpass, even with a frozen clock."""
+    for _ in range(100_000):
+        if overpass.await_count:
+            return
+        await asyncio.sleep(0)
+    pytest.fail("Overpass was not called")
 
 
 def alert(hass):
@@ -358,3 +371,201 @@ async def test_a_failed_download_is_logged_without_any_position(ha, overpass, ca
     assert "Shelter list not updated (ValueError)" in caplog.text
     # Both numbers: one alone may be found in the time of an event.
     assert "48.8530,2.3499" not in caplog.text
+
+
+# --- people the list does not cover ----------------------------------------------
+
+AROUND_HOME, AROUND_FAR = tuple(HOME.values()), tuple(FAR.values())
+ONE_ROUND = 3  # requests per located person: adaptive radius
+
+
+def searched(overpass) -> list[tuple[float, float]]:
+    """Where the shelters were searched, once per request."""
+    return sorted(call.args[:2] for call in overpass.await_args_list)
+
+
+async def follow(hass, entry, *persons: str) -> None:
+    """Choose the people in the options page."""
+    options = hass.config_entries.options
+    menu = await options.async_init(entry.entry_id)
+    form = await options.async_configure(menu["flow_id"], {"next_step_id": "persons"})
+    await options.async_configure(form["flow_id"], {CONF_PERSONS: list(persons)})
+    await hass.async_block_till_done()
+
+
+async def reload(hass, entry) -> None:
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await settle(hass)
+
+
+async def test_adding_someone_downloads_the_list_around_them_once(
+    ha, phones, overpass, freezer,
+) -> None:
+    save_list(ha, age_hours=1, persons=[ALICE])
+    ha.states.async_set(BOB, "not_home", FAR)
+    entry = await start(ha, persons=[ALICE])
+    await settle(ha)
+    overpass.assert_not_awaited()
+    assert status(ha) == ("up_to_date", 1)
+
+    gate = hang(overpass)
+    await follow(ha, entry, ALICE, BOB)
+    # The previous list stays in use meanwhile, and the alerts work.
+    assert status(ha) == ("outdated", 1)
+    assert ha.states.get(NEAREST).state == "Abri"
+    await trigger(ha)
+    assert {name for name, _ in phones.received} == {"alice", "bob"}
+    assert "Abri: Abri\n" in phones.of("alice")[0]["message"]
+
+    gate.set()
+    await settle(ha)
+    assert status(ha) == ("up_to_date", 1)
+    assert alert(ha).state == "on"
+    once = sorted([AROUND_HOME] * ONE_ROUND + [AROUND_FAR] * ONE_ROUND)
+    assert searched(overpass) == once
+    # Nothing more later, nor after a restart.
+    await ha.data[DOMAIN][entry_id(ha)]["coordinator"].async_refresh()
+    await advance(ha, freezer, 60)
+    await reload(ha, entry)
+    assert searched(overpass) == once
+
+
+async def test_the_list_of_the_previous_version_is_used_and_replaced_once(
+    ha, phones, overpass,
+) -> None:
+    save_list(ha, age_hours=1, persons=None)
+    gate = hang(overpass)
+    entry = await start(ha)
+    assert status(ha) == ("outdated", 1)
+    assert ha.states.get(NEAREST).state == "Abri"
+    gate.set()
+    await settle(ha)
+    assert status(ha) == ("up_to_date", 1)
+    await reload(ha, entry)
+    assert searched(overpass) == [AROUND_HOME] * ONE_ROUND
+
+
+async def test_someone_without_a_position_waits_for_one(ha, phones, overpass) -> None:
+    save_list(ha, age_hours=1, persons=[ALICE])
+    entry = await start(ha)  # Bob has no position
+    await settle(ha)
+    for _ in range(2):
+        await reload(ha, entry)
+    ha.states.async_set(BOB, "home")  # still none
+    await settle(ha)
+    overpass.assert_not_awaited()
+    assert status(ha) == ("up_to_date", 1)
+
+    gate = hang(overpass)
+    ha.states.async_set(BOB, "not_home", FAR)
+    await called(overpass)
+    assert status(ha) == ("outdated", 1)
+    assert ha.states.get(NEAREST).state == "Abri"
+    gate.set()
+    await settle(ha)
+    once = sorted([AROUND_HOME] * ONE_ROUND + [AROUND_FAR] * ONE_ROUND)
+    assert searched(overpass) == once
+    assert status(ha) == ("up_to_date", 1)
+    await reload(ha, entry)
+    # Lost then found again, moving: the list still covers Bob.
+    ha.states.async_set(BOB, "unknown")
+    await reload(ha, entry)
+    ha.states.async_set(BOB, "not_home", HOME)
+    await settle(ha)
+    assert searched(overpass) == once
+    assert ha.states.get("sensor.bob_shelter_nearest").state == "Abri"
+
+
+async def test_removing_someone_downloads_nothing(ha, phones, overpass) -> None:
+    save_list(ha, age_hours=1)
+    ha.states.async_set(BOB, "not_home", FAR)
+    entry = await start(ha)
+    await follow(ha, entry, ALICE)
+    await settle(ha)
+    overpass.assert_not_awaited()
+    assert status(ha) == ("up_to_date", 1)
+
+
+async def test_a_failure_for_someone_added_is_retried_at_the_usual_pace(
+    ha, phones, overpass, freezer,
+) -> None:
+    path = save_list(ha, age_hours=1, persons=[ALICE])
+    before = path.read_text(encoding="utf-8")
+    entry = await start(ha)
+    await settle(ha)
+    overpass.side_effect = OverpassError("down")
+    ha.states.async_set(BOB, "not_home", FAR)
+    await settle(ha)
+    assert overpass.await_count == 1
+    assert status(ha) == ("outdated", 1)
+    assert ha.states.get(NEAREST).state == "Abri"
+    for _ in range(3):
+        ha.states.async_set(BOB, "unknown")
+        ha.states.async_set(BOB, "not_home", FAR)
+        await settle(ha)
+    await advance(ha, freezer, 4)
+    assert overpass.await_count == 1
+    await advance(ha, freezer, 1.1)
+    assert overpass.await_count == 2
+    await advance(ha, freezer, 14)
+    assert overpass.await_count == 2
+
+    # The need survives a restart.
+    assert path.read_text(encoding="utf-8") == before
+    await reload(ha, entry)
+    assert overpass.await_count == 3
+    assert status(ha) == ("outdated", 1)
+    overpass.reset_mock(side_effect=True)
+    await advance(ha, freezer, 5.1)
+    assert set(searched(overpass)) == {AROUND_HOME, AROUND_FAR}
+    assert status(ha) == ("up_to_date", 1)
+
+
+async def test_someone_located_during_a_download_is_searched_next(ha, phones, overpass) -> None:
+    gate = hang(overpass)
+    await start(ha)
+    await called(overpass)  # the positions are read just before
+    ha.states.async_set(BOB, "not_home", FAR)
+    await ha.async_block_till_done()
+    gate.set()
+    await settle(ha)
+    assert searched(overpass) == sorted(
+        [AROUND_HOME] * 2 * ONE_ROUND + [AROUND_FAR] * ONE_ROUND,
+    )
+    assert status(ha) == ("up_to_date", 1)
+
+
+async def test_someone_located_during_a_failing_download_waits_for_the_retry(
+    ha, phones, overpass, freezer,
+) -> None:
+    gate = asyncio.Event()
+
+    async def _fail(*args):
+        await gate.wait()
+        raise OverpassError("down")
+
+    overpass.side_effect = _fail
+    await start(ha)
+    await called(overpass)  # the positions are read just before
+    ha.states.async_set(BOB, "not_home", FAR)
+    await ha.async_block_till_done()
+    gate.set()
+    await settle(ha)
+    assert overpass.await_count == 1
+    overpass.reset_mock(side_effect=True)
+    await advance(ha, freezer, 5.1)
+    assert searched(overpass) == sorted([AROUND_HOME] * ONE_ROUND + [AROUND_FAR] * ONE_ROUND)
+
+
+async def test_at_startup_the_uncovered_are_searched_once_all_is_started(ha, overpass) -> None:
+    ha.set_state(CoreState.starting)
+    save_list(ha, age_hours=1, persons=[ALICE])
+    await start(ha)
+    ha.states.async_set(ALICE, "home", HOME)
+    ha.states.async_set(BOB, "not_home", FAR)
+    await settle(ha)
+    overpass.assert_not_awaited()
+    ha.set_state(CoreState.running)
+    ha.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await settle(ha)
+    assert searched(overpass) == sorted([AROUND_HOME] * ONE_ROUND + [AROUND_FAR] * ONE_ROUND)

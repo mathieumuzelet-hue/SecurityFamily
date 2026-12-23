@@ -60,7 +60,7 @@
           "persons": "People"
         },
         "data_description": {
-          "persons": "Each person needs a phone linked in Home Assistant to be warned. For someone you add, shelters nearby are searched at the next update of the list, usually within a day."
+          "persons": "Each person needs a phone linked in Home Assistant to be warned. For someone you add, shelters nearby are searched right away. It can take a few minutes."
         }
       },
       "alerts": {
