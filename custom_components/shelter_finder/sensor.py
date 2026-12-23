@@ -11,6 +11,7 @@ from typing import Any
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -25,12 +26,15 @@ _LOGGER = logging.getLogger(__name__)
 # A phone on the move causes at most one search, so one request, in this time.
 MOVE_DELAY_S = 30
 
+# How the unique ids of the sensors of a person end, and no other one.
+PERSON_SENSOR_SUFFIXES = ("_nearest", "_distance", "_eta")
+
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     data = hass.data[DOMAIN][entry.entry_id]
     coordinator = data["coordinator"]
     alert_coordinator = data["alert_coordinator"]
-    persons = entry.data.get(CONF_PERSONS, [])
+    persons = {**entry.data, **entry.options}.get(CONF_PERSONS, [])
 
     entities: list[SensorEntity] = []
     for person_id in persons:
@@ -39,9 +43,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
             cls(coordinator, alert_coordinator, person_id, person_name)
             for cls in (ShelterNearestSensor, ShelterDistanceSensor, ShelterETASensor)
         )
+    _remove_old_person_sensors(hass, entry, {entity.unique_id for entity in entities})
     async_add_entities(entities, update_before_add=True)
     # Updating this one downloads the shelter list: the setup must not wait for it.
     async_add_entities([ShelterAlertTypeSensor(coordinator, alert_coordinator)])
+
+
+@callback
+def _remove_old_person_sensors(
+    hass: HomeAssistant, entry: ConfigEntry, current: set[str | None],
+) -> None:
+    """Forget the sensors of the people who are no longer followed."""
+    registry = er.async_get(hass)
+    for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if (
+            entity.domain == "sensor"
+            and entity.unique_id.endswith(PERSON_SENSOR_SUFFIXES)
+            and entity.unique_id not in current
+        ):
+            registry.async_remove(entity.entity_id)
 
 
 class _RoutingBackedSensorMixin:

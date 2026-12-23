@@ -39,16 +39,28 @@
         "title": "Shelter Finder",
         "description": "{status}\n\nChoisissez ce que vous voulez régler. Chaque page s'enregistre séparément.",
         "menu_options": {
+          "persons": "Personnes à protéger",
           "alerts": "Alertes automatiques",
           "devices": "Téléphones et enceintes",
           "search": "Recherche d'abris",
           "advanced": "Réglages avancés"
         },
         "menu_option_descriptions": {
+          "persons": "Choisir qui est suivi et prévenu.",
           "alerts": "Être prévenu par Météo-France en cas de danger.",
           "devices": "Relances sur les téléphones et annonces vocales.",
           "search": "Jusqu'où chercher, à pied ou en voiture.",
           "advanced": "Réglages techniques, à ne changer qu'en cas de besoin."
+        }
+      },
+      "persons": {
+        "title": "Personnes à protéger",
+        "description": "Qui faut-il suivre et prévenir en cas d'alerte ? Tout changement met fin à l'alerte en cours.",
+        "data": {
+          "persons": "Personnes"
+        },
+        "data_description": {
+          "persons": "Chaque personne doit avoir son téléphone relié dans Home Assistant pour être prévenue. Pour une personne ajoutée, les abris proches sont cherchés tout de suite. Cela peut prendre quelques minutes."
         }
       },
       "alerts": {
@@ -139,7 +151,8 @@
       "invalid_url": "Adresse incorrecte. Elle doit commencer par http ou https.",
       "osrm_url_required": "Saisissez l'adresse de votre serveur, qui commence par http ou https, ou choisissez le serveur public.",
       "osrm_url_unused": "Pour utiliser cette adresse, choisissez « Le mien » juste au-dessus. Sinon, videz ce champ.",
-      "threats_required": "Choisissez au moins un danger."
+      "threats_required": "Choisissez au moins un danger.",
+      "persons_required": "Choisissez au moins une personne."
     }
   },
   "selector": {

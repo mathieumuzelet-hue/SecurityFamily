@@ -94,7 +94,7 @@ OLD_LIST = [
 def test_saved_file_has_a_version(cache: ShelterCache, cache_dir: Path) -> None:
     cache.save(OLD_LIST)
     content = (cache_dir / "shelter_finder_cache.json").read_text(encoding="utf-8")
-    assert json.loads(content) == {"version": 2, "shelters": OLD_LIST}
+    assert json.loads(content) == {"version": 2, "shelters": OLD_LIST, "persons": []}
 
 
 def test_old_file_is_outdated_and_loses_what_cannot_be_checked(
@@ -135,3 +135,32 @@ def test_unreadable_or_unknown_content_is_no_list(
     (cache_dir / "shelter_finder_cache.json").write_text(content, encoding="utf-8")
     assert cache.load() == []
     assert cache.load_stale() is None
+
+
+# --- people covered by the list ---------------------------------------------
+
+def test_the_people_covered_are_saved_with_the_list(cache: ShelterCache) -> None:
+    assert cache.load_covered() == set()
+    cache.save(OLD_LIST, {"person.bob", "person.alice"})
+    assert cache.load_covered() == {"person.alice", "person.bob"}
+    assert cache.load() == OLD_LIST
+
+
+@pytest.mark.parametrize("persons", [
+    "", ', "persons": null', ', "persons": "person.alice"', ', "persons": {"person.alice": 1}',
+    ', "persons": ["person.alice", 3]', ', "persons": [["person.alice"]]',
+])
+def test_a_file_without_usable_people_covers_nobody_but_is_used(
+    cache: ShelterCache, cache_dir: Path, persons: str,
+) -> None:
+    (cache_dir / "shelter_finder_cache.json").write_text(
+        f'{{"version": 2, "shelters": [{{"name": "A"}}]{persons}}}', encoding="utf-8")
+    assert cache.load_covered() == set()
+    assert cache.is_valid() is True
+    assert cache.load_stale() == [{"name": "A"}]
+
+
+@pytest.mark.parametrize("content", ["{", "[]", '{"version": 3, "persons": ["person.alice"]}'])
+def test_an_unusable_file_covers_nobody(cache: ShelterCache, cache_dir: Path, content) -> None:
+    (cache_dir / "shelter_finder_cache.json").write_text(content, encoding="utf-8")
+    assert cache.load_covered() == set()

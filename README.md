@@ -42,6 +42,11 @@ Alerts can be fired manually, via an external webhook, or automatically by the M
 
 ## Version highlights
 
+### v0.8.0
+
+- **Personnes à protéger** : les personnes suivies se changent dans les options. Une personne ajoutée a aussitôt ses capteurs, et les abris autour d'elle sont cherchés tout de suite ; les capteurs d'une personne retirée sont supprimés.
+- _The followed people can be changed in the options; shelters around an added person are searched right away._
+
 ### v0.7.0
 
 - **Des lieux adaptés au danger** : sans alerte, la carte montre les lieux les plus polyvalents pour les dangers cochés ; pendant une alerte, les mieux adaptés à la menace. Il se peut qu'aucun lieu ne soit proposé : la notification le dit alors.
@@ -144,7 +149,7 @@ Redémarrer HA, puis ajouter l'intégration via Paramètres.
 
 ### Install initial (2 étapes)
 
-1. **Personnes & Rayon** — sélectionner les entités `person.*` à suivre, fixer la distance de recherche (km)
+1. **Personnes & Rayon** — sélectionner les entités `person.*` à suivre (modifiable ensuite dans les options), fixer la distance de recherche (km)
 2. **Menaces** — cocher les types de menaces à activer (modifiable ensuite dans les options), choisir le mode de transport par défaut
 
 ### Options
@@ -153,12 +158,19 @@ Redémarrer HA, puis ajouter l'intégration via Paramètres.
 
 | Page | Contenu |
 |---|---|
+| **Personnes à protéger** | Personnes suivies et prévenues (au moins une). Chacune doit avoir [son téléphone relié](#relier-chaque-téléphone-à-sa-personne). Les capteurs d'une personne retirée sont supprimés. |
 | **Alertes automatiques** | Alertes Météo-France, clé, vigilance orange ou rouge, fin automatique de l'alerte |
 | **Téléphones et enceintes** | Temps entre deux relances et nombre maximum (0 = aucune), annonces vocales, enceintes, volume |
 | **Recherche d'abris** | Dangers à prendre en compte (au moins un), distance (en km), recherche élargie, trajet réel, à pied ou en voiture |
 | **Réglages avancés** | Département, fréquence de vérification (30 à 300 s), conservation de la liste des abris, moteur vocal, serveur d'itinéraires, serveur Overpass, étiquettes OpenStreetMap. Les valeurs par défaut conviennent à presque tous les foyers. |
 
 Les changements d'options s'appliquent aussitôt, sans redémarrage. Seule exception : la distance de recherche et les étiquettes OpenStreetMap comptent à partir de la prochaine mise à jour de la liste des abris (toutes les 24 heures par défaut, ou tout de suite avec le service `shelter_finder.refresh_shelters`).
+
+Les abris autour d'une personne ajoutée sont cherchés tout de suite, ou dès que sa position est connue. Cela peut prendre quelques minutes ; en cas d'échec, de nouveaux essais sont automatiques. En attendant, la liste précédente reste utilisée.
+
+Une personne ajoutée ou retirée ici ne l'est pas sur la [carte](#carte-lovelace) : modifiez aussi la liste `entities` de la carte.
+
+_**Options:** in **Settings → Devices & services → Shelter Finder → Configure**, the page **People to protect** changes who is followed and warned (at least one person, each with a linked phone). The sensors of a removed person are deleted. The shelters around an added person are searched right away, or as soon as their position is known. It can take a few minutes, with automatic retries after a failure; meanwhile, the previous list stays in use. The people shown on the map card are chosen in the card itself (`entities`)._
 
 ---
 
@@ -296,7 +308,7 @@ Le `binary_sensor.alert` expose :
 - `rated_for` — menaces pour lesquelles les lieux sont notés : celle de l'alerte en cours, sinon les dangers cochés (v0.7.0)
 - `shelters` — la liste des lieux, avec pour chacun `name`, `lat`, `lon`, `type`, `source`, `rating` (note de 0 à 10 pour `rated_for`) et `good_for` (dangers cochés pour lesquels la note est d'au moins 5). Elle n'est plus gardée dans l'historique (v0.7.0)
 - `shelter_count` — nombre d'abris connus, vide tant qu'aucune liste n'a pu être téléchargée (v0.6.8)
-- `shelter_list` — état de la liste des abris (v0.6.8) : `searching` (premier téléchargement en cours), `missing` (échec, aucune liste), `outdated` (ancienne liste, en attente de mise à jour), `up_to_date`
+- `shelter_list` — état de la liste des abris (v0.6.8) : `searching` (premier téléchargement en cours), `missing` (échec, aucune liste), `outdated` (liste à remplacer : trop ancienne, ou sans les abris autour d'une personne ajoutée ; elle reste utilisée en attendant), `up_to_date`
 
 ### Quand la liste des abris n'arrive pas
 

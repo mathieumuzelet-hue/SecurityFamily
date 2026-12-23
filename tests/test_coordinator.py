@@ -26,6 +26,7 @@ def mock_cache() -> MagicMock:
     cache.load.return_value = []
     cache.load_pois.return_value = []
     cache.load_stale.return_value = None
+    cache.load_covered.return_value = {"person.alice"}
     cache.save = MagicMock()
     return cache
 
@@ -75,6 +76,7 @@ def _make_coordinator(hass, cache, overpass, persons=None) -> ShelterUpdateCoord
         )
         coord.hass = hass
         coord.logger = MagicMock()
+        coord.async_update_listeners = MagicMock()
         return coord
 
 

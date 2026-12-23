@@ -261,7 +261,7 @@ class ShelterFinderOptionsFlow(OptionsFlow):
     ) -> FlowResult:
         return self.async_show_menu(
             step_id="init",
-            menu_options=["alerts", "devices", "search", "advanced"],
+            menu_options=["persons", "alerts", "devices", "search", "advanced"],
             description_placeholders={"status": await self._async_alert_status()},
         )
 
@@ -291,6 +291,25 @@ class ShelterFinderOptionsFlow(OptionsFlow):
         if source.last_issue_key == ApiKeyRejectedError.issue_key:
             return "alerts_key_rejected"
         return "alerts_failing"
+
+    # -------------------------------------------------------- followed people
+    async def async_step_persons(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        errors: dict[str, str] = {}
+        persons = self._current().get(CONF_PERSONS) or []
+        if user_input is not None:
+            # An emptied field may be missing.
+            persons = user_input.get(CONF_PERSONS) or []
+            if persons:
+                return self._save({CONF_PERSONS: persons})
+            errors[CONF_PERSONS] = "persons_required"
+
+        return self.async_show_form(
+            step_id="persons",
+            data_schema=vol.Schema({_optional(CONF_PERSONS, persons): _entities("person")}),
+            errors=errors,
+        )
 
     # ------------------------------------------------------- automatic alerts
     async def async_step_alerts(

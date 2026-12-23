@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Coroutine
 from datetime import timedelta
 from enum import StrEnum
 from typing import Any
@@ -33,7 +34,7 @@ class ListStatus(StrEnum):
 
     SEARCHING = "searching"  # no list yet, first download not over
     MISSING = "missing"  # no list, the download failed
-    OUTDATED = "outdated"  # an old list, being downloaded again
+    OUTDATED = "outdated"  # a list to replace: too old, or without someone
     UP_TO_DATE = "up_to_date"
 
 
@@ -68,10 +69,11 @@ class ShelterUpdateCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         # Download even if the cache is still valid; kept until it succeeds.
         self._force = False
         self._lock = asyncio.Lock()
-        # People without a position at the last update, and whether the list
-        # was then downloaded without them.
+        # People without a position at the last update.
         self._unlocated: set[str] = set()
-        self._downloaded = False
+        # People the list was downloaded around.
+        self._covered: set[str] = set()
+        self._cover_task: asyncio.Task[None] | None = None
 
     @property
     def has_list(self) -> bool:
@@ -80,13 +82,28 @@ class ShelterUpdateCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
 
     async def async_load_saved(self) -> None:
         """Use the saved list at once, however old. No network."""
-        saved, pois, valid = await self.hass.async_add_executor_job(self._read_files)
+        saved, valid = await self._read_list()
         if saved is not None:
-            self.list_status = ListStatus.UP_TO_DATE if valid else ListStatus.OUTDATED
-        self.data = merge_shelters_and_pois(saved or [], pois)
+            self.list_status = self._status_of_list() if valid else ListStatus.OUTDATED
+        self.data = await self._with_pois(saved or [])
 
-    def _read_files(self) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]], bool]:
-        return self.cache.load_stale(), self.cache.load_pois(), self.cache.is_valid()
+    async def _read_list(self) -> tuple[list[dict[str, Any]] | None, bool]:
+        """Return the saved list and whether it is recent."""
+        def _read() -> tuple[list[dict[str, Any]] | None, set[str], bool]:
+            return self.cache.load_stale(), self.cache.load_covered(), self.cache.is_valid()
+
+        saved, self._covered, valid = await self.hass.async_add_executor_job(_read)
+        return saved, valid
+
+    def _uncovered(self) -> set[str]:
+        """Return the located people the list was not downloaded around."""
+        return {
+            p for p in self.persons
+            if p not in self._covered and self._position(p) is not None
+        }
+
+    def _status_of_list(self) -> ListStatus:
+        return ListStatus.OUTDATED if self._uncovered() else ListStatus.UP_TO_DATE
 
     @callback
     def async_start(self, entry: ConfigEntry) -> None:
@@ -95,30 +112,46 @@ class ShelterUpdateCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         Not before Home Assistant has started: the position of the people is
         only known then.
         """
-        @callback
-        def _update(_hass: HomeAssistant | None = None) -> None:
-            entry.async_create_background_task(
-                self.hass, self.async_refresh(), "shelter_finder shelter list",
+        def _run(coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+            return entry.async_create_background_task(
+                self.hass, coro, "shelter_finder shelter list",
             )
 
         @callback
         def _person_changed(event: Event) -> None:
             person_id = event.data["entity_id"]
-            if person_id not in self._unlocated or self._position(person_id) is None:
+            if self._position(person_id) is None:
                 return
-            self._unlocated.discard(person_id)
-            if self._downloaded:
-                self._force = True
-                _update()
-            else:
+            if person_id in self._unlocated:
+                self._unlocated.discard(person_id)
                 # Same list (or no server), but a new distance to compute.
                 self.data = list(self.data)
                 self.async_update_listeners()
+            if person_id not in self._covered and (
+                self._cover_task is None or self._cover_task.done()
+            ):
+                self._cover_task = _run(self._async_cover())
 
-        entry.async_on_unload(
-            async_track_state_change_event(self.hass, self.persons, _person_changed)
-        )
-        entry.async_on_unload(async_at_started(self.hass, _update))
+        @callback
+        def _start(_hass: HomeAssistant) -> None:
+            entry.async_on_unload(
+                async_track_state_change_event(self.hass, self.persons, _person_changed)
+            )
+            _run(self.async_refresh())
+
+        entry.async_on_unload(async_at_started(self.hass, _start))
+
+    async def _async_cover(self) -> None:
+        """Update the list for people who were just located.
+
+        After a failure, they wait for the next try like everybody else.
+        """
+        for _ in self.persons:  # one more may be located during each download
+            async with self._lock:
+                pass  # the update already running may be enough
+            if self._failures or not self._uncovered():
+                return
+            await self.async_refresh()
 
     async def _async_update_data(self) -> list[dict[str, Any]]:
         """Return the shelters, downloaded if needed, and the user's places.
@@ -128,9 +161,11 @@ class ShelterUpdateCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         """
         async with self._lock:
             self._unlocated = {p for p in self.persons if self._position(p) is None}
-            self._downloaded = False
-            saved, _, valid = await self.hass.async_add_executor_job(self._read_files)
-            if saved is None or not valid or self._force:
+            saved, valid = await self._read_list()
+            if saved is None or not valid or self._force or self._uncovered():
+                if saved is not None and self.list_status != ListStatus.OUTDATED:
+                    self.list_status = ListStatus.OUTDATED
+                    self.async_update_listeners()
                 try:
                     saved = await self._fetch_from_overpass()
                 except Exception as err:  # noqa: BLE001 - whatever the server sent
@@ -148,10 +183,9 @@ class ShelterUpdateCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                     )
                     return await self._with_pois(saved or [])
                 self._force = False
-                self._downloaded = True
             self._failures = 0
             self.update_interval = UPDATE_INTERVAL
-            self.list_status = ListStatus.UP_TO_DATE
+            self.list_status = self._status_of_list()
             return await self._with_pois(saved)
 
     async def _with_pois(self, shelters: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -226,6 +260,7 @@ class ShelterUpdateCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
         person has a location. Raises if any of the queries fails.
         """
         positions = self._collect_person_positions()
+        covered = {person_id for person_id, _, _ in positions}
 
         if not positions:
             home = self.hass.states.get("zone.home")
@@ -254,8 +289,9 @@ class ShelterUpdateCoordinator(DataUpdateCoordinator[list[dict[str, Any]]]):
                 merged.setdefault(self._dedup_key(shelter), shelter)
 
         shelters = list(merged.values())
+        self._covered = covered
         try:
-            await self.hass.async_add_executor_job(self.cache.save, shelters)
+            await self.hass.async_add_executor_job(self.cache.save, shelters, covered)
         except OSError as err:
             _LOGGER.warning("Shelter list used but not saved: %s", err)
         return shelters
