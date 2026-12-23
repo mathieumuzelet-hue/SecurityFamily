@@ -5,7 +5,7 @@ from __future__ import annotations
 DOMAIN = "shelter_finder"
 
 # Must match manifest.json (checked by the tests).
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 # Sent to every external service. No personal data in here.
 USER_AGENT = f"ShelterFinder-HomeAssistant/{VERSION}"
 

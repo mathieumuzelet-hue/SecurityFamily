@@ -2,7 +2,7 @@
 
 All notable changes to Shelter Finder are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.8.0] — 2026-12-23
 
 The followed people can be changed after the first setup.
 

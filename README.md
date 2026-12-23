@@ -42,6 +42,11 @@ Alerts can be fired manually, via an external webhook, or automatically by the M
 
 ## Version highlights
 
+### v0.8.0
+
+- **Personnes à protéger** : les personnes suivies se changent dans les options. Une personne ajoutée a aussitôt ses capteurs, et les abris autour d'elle sont cherchés tout de suite ; les capteurs d'une personne retirée sont supprimés.
+- _The followed people can be changed in the options; shelters around an added person are searched right away._
+
 ### v0.7.0
 
 - **Des lieux adaptés au danger** : sans alerte, la carte montre les lieux les plus polyvalents pour les dangers cochés ; pendant une alerte, les mieux adaptés à la menace. Il se peut qu'aucun lieu ne soit proposé : la notification le dit alors.
